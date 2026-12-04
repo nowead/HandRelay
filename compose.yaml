@@ -1,0 +1,19 @@
+# HandRelay 시뮬레이션 컨테이너
+# 공식 MoveIt 2 (ROS 2 Jazzy) 이미지를 그대로 사용하고, WSLg 로 RViz 창을 띄운다.
+services:
+  sim:
+    image: moveit/moveit2:jazzy-release
+    container_name: handrelay
+    init: true
+    tty: true
+    stdin_open: true
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      QT_X11_NO_MITSHM: "1"
+      ROS_DOMAIN_ID: "42"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./:/workspace
+    working_dir: /workspace
+    # 컨테이너는 대기만 하고, 실제 노드는 scripts/*.sh 가 docker exec 로 띄운다.
+    command: sleep infinity
