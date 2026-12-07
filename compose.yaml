@@ -11,6 +11,9 @@ services:
       DISPLAY: ${DISPLAY:-:0}
       QT_X11_NO_MITSHM: "1"
       ROS_DOMAIN_ID: "42"
+    ports:
+      # Windows 에서 도는 손 추적기(tracker/hand_tracker.py)가 손 위치를 보내는 포트
+      - "5005:5005/udp"
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ./:/workspace
