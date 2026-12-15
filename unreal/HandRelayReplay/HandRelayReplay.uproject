@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "ROS 2 에서 기록한 로봇팔의 움직임을 다시 보여 준다",
+	"Modules": [
+		{
+			"Name": "HandRelayReplay",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

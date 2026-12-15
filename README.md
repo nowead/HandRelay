@@ -201,6 +201,38 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 - 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
 - 다른 좌표계를 기록하려면 `./scripts/shell.sh python3 recorder/recorder.py records/이름 --ros-args -p ee_frame:=panda_link8` (종료는 Ctrl-C)
 
+## Unreal 재생
+
+`unreal/HandRelayReplay` 는 기록(`states.csv`)을 읽어, 집게가 지나간 길을 점 하나로 같은 빠르기로 다시 보여 준다.
+Windows 에 Unreal Engine 5.8 과 Visual Studio 2022 (C++ 게임 개발) 가 있어야 한다.
+
+1. Windows 쪽 폴더에 저장소를 받는다. 빌드 결과가 수 GB 이므로 OneDrive 로 동기화되는 폴더는 피한다.
+2. 기록이 WSL 에 있으면 `unreal/HandRelayReplay/Config/UserGame.ini` 를 만들어 위치를 적는다. 이 파일은 git 에 올리지 않는다.
+   경로를 따옴표로 감싸야 한다. 없으면 `//` 뒤가 주석으로 처리된다. 파일이 없으면 저장소의 `records/` 를 읽는다.
+
+   ```ini
+   [/Script/HandRelayReplay.ReplayPoint]
+   RecordsDir="//wsl.localhost/<배포판>/home/<사용자>/HandRelay/records"
+   ```
+
+3. `HandRelayReplay.uproject` 를 열고(처음에는 빌드할지 물으면 예) Play 를 누른다. 가장 최근 기록부터 재생한다.
+
+| 키 | 동작 |
+|---|---|
+| `N` | 다음 기록 |
+| `R` | 처음부터 다시 |
+| `W` `A` `S` `D` `Q` `E`, 마우스 | 카메라 이동 |
+
+좌표 변환은 `ReplayPoint.cpp` 의 `RosToUnreal` 한 곳에서만 한다. 기록 파일의 값은 ROS 그대로다.
+
+| | ROS (`panda_link0`) | Unreal |
+|---|---|---|
+| 단위 | m | cm |
+| 축 | 오른손 좌표계. x 앞, y 왼쪽, z 위 | 왼손 좌표계. X 앞, Y 오른쪽, Z 위 |
+| 변환 | (x, y, z) | (100x, −100y, 100z) |
+
+재생이 끝나면 기록의 길이와 실제로 걸린 시간, 양쪽 좌표계에서 움직인 거리를 로그(`LogReplay`)에 남긴다.
+
 ## 다음 단계
 
 - 실제 손으로 감도(`gain`, `depth_gain`, `kp`) 맞추기

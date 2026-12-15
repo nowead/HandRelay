@@ -14,3 +14,14 @@ __pycache__/
 # 에디터
 .vscode/
 .idea/
+
+# Unreal (빌드 결과와 개인 설정)
+unreal/**/Binaries/
+unreal/**/DerivedDataCache/
+unreal/**/Intermediate/
+unreal/**/Saved/
+unreal/**/.vs/
+unreal/**/*.sln
+unreal/**/*.slnx
+unreal/**/.vsconfig
+unreal/**/Config/UserGame.ini
