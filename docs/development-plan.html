@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HandRelay 개발 계획 (3~9회차)</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d2126; --sub: #5b6470; --line: #dcd9d0;
+    --accent: #0f6b8c; --accent-soft: #e2f0f5;
+    --have: #6b7480; --have-soft: #eceef0;
+    --change: #a35a00; --change-soft: #fbeed9;
+    --new: #0f6b8c; --new-soft: #e2f0f5;
+    --ok: #2c7a4b; --warn: #b3261e; --warn-soft: #fbe9e7;
+    --code-bg: #f0eee8; --add: #dff3e4; --del: #fbe3e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --panel: #1f2227; --ink: #e6e8eb; --sub: #a0a8b3; --line: #343941;
+      --accent: #5cc0e0; --accent-soft: #17323c;
+      --have: #a0a8b3; --have-soft: #2a2e35;
+      --change: #f0b561; --change-soft: #3a2c14;
+      --new: #5cc0e0; --new-soft: #17323c;
+      --ok: #6fcf97; --warn: #ff8a80; --warn-soft: #3b1d1a;
+      --code-bg: #262a31; --add: #1c3a27; --del: #47211e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.65 "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+    word-break: keep-all;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
+  header.top { max-width: 1040px; margin: 0 auto; padding: 48px 24px 8px; }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; margin: 64px 0 6px; letter-spacing: -0.01em; }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  h4 { font-size: 14px; margin: 18px 0 6px; color: var(--sub); font-weight: 600; }
+  p { margin: 8px 0; }
+  .lead { color: var(--sub); max-width: 70ch; }
+  .sub { color: var(--sub); font-size: 14px; }
+  a { color: var(--accent); }
+  nav.toc { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav.toc div { max-width: 1040px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+  nav.toc a { text-decoration: none; color: var(--sub); }
+  nav.toc a:hover { color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; margin: 14px 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  ul { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  code { font: 13px/1.5 "JetBrains Mono", "D2Coding", Consolas, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: 8px 0; }
+  pre code { background: none; padding: 0; display: block; white-space: pre; }
+  pre .a { background: var(--add); display: inline-block; width: 100%; }
+  pre .d { background: var(--del); display: inline-block; width: 100%; }
+  pre .c { color: var(--sub); }
+  .file { font-size: 12.5px; color: var(--sub); margin: 12px 0 -4px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; vertical-align: 2px; margin-left: 6px; white-space: nowrap; }
+  .tag.have { background: var(--have-soft); color: var(--have); }
+  .tag.change { background: var(--change-soft); color: var(--change); }
+  .tag.new { background: var(--new-soft); color: var(--new); }
+  .tag.risk { background: var(--warn-soft); color: var(--warn); }
+  .tag.rec { background: var(--accent); color: var(--panel); }
+
+  /* 진행 상황 */
+  .progress { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; margin: 18px 0 6px; }
+  .progress div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 10px; background: var(--panel); font-size: 12.5px; line-height: 1.4; }
+  .progress b { display: block; font-size: 13px; }
+  .progress .done { border-color: var(--ok); }
+  .progress .done b { color: var(--ok); }
+  .progress .now { border-color: var(--change); }
+  .progress .now b { color: var(--change); }
+  @media (max-width: 800px) { .progress { grid-template-columns: repeat(3, 1fr); } }
+
+  /* 사용자 순서 */
+  .lane { margin: 14px 0; }
+  .lane > .name { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+  .step { position: relative; flex: 1 1 120px; max-width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 1.45; }
+  .step:not(:last-child)::after { content: "→"; position: absolute; right: -18px; top: 50%; transform: translateY(-50%); color: var(--sub); }
+  .step b { display: block; font-size: 12px; color: var(--sub); font-weight: 600; }
+  .step.auto { border-color: var(--warn); background: var(--warn-soft); }
+  .step.key { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* 그림 */
+  figure { margin: 14px 0; }
+  figcaption { font-size: 13px; color: var(--sub); margin-top: 6px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  svg text { font-family: inherit; fill: var(--ink); }
+  .d-lane { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+  .d-lane-label { font-size: 12px; fill: var(--sub); font-weight: 600; }
+  .d-box { fill: var(--panel); stroke: var(--have); stroke-width: 1.5; }
+  .d-box.new { fill: var(--new-soft); stroke: var(--new); }
+  .d-box.change { fill: var(--change-soft); stroke: var(--change); }
+  .d-title { font-size: 13px; font-weight: 600; }
+  .d-sub { font-size: 11px; fill: var(--sub); }
+  .d-arrow { fill: none; stroke: var(--ink); stroke-width: 1.4; marker-end: url(#arr); }
+  .d-arrow.tap { stroke: var(--sub); stroke-dasharray: 3 3; marker-end: url(#arr-sub); }
+  .d-arrow.loop { stroke: var(--accent); marker-end: url(#arr-acc); }
+  .d-label { font-size: 11px; fill: var(--sub); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--sub); margin-top: 8px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1.5px solid var(--have); background: var(--panel); }
+  .legend i.change { border-color: var(--change); background: var(--change-soft); }
+  .legend i.new { border-color: var(--new); background: var(--new-soft); }
+
+  /* 목업 */
+  .mock { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .mock .bar { font-size: 12px; color: var(--sub); padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .mock .body { background: #14161a; }
+  .term { background: #14161a; color: #d6dae0; font: 12.5px/1.6 "JetBrains Mono", "D2Coding", Consolas, monospace; padding: 14px 16px; white-space: pre; overflow-x: auto; }
+  .term .g { color: #6fcf97; } .term .r { color: #ff8a80; } .term .m { color: #8b95a3; } .term .y { color: #f0c674; }
+
+  /* 회차 */
+  .session { border-left: 4px solid var(--accent); }
+  .session .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .session .no { font-weight: 700; color: var(--accent); white-space: nowrap; }
+  .session .goal { font-size: 15px; margin: 6px 0 2px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 14px; font-size: 14.5px; margin-top: 10px; }
+  .kv dt { color: var(--sub); font-weight: 600; }
+  .kv dd { margin: 0; }
+  @media (max-width: 640px) { .kv { grid-template-columns: 1fr; } }
+
+  /* 결정 */
+  fieldset { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 16px 18px; margin: 12px 0; }
+  legend { font-weight: 700; padding: 0 6px; font-size: 16px; }
+  fieldset .why { font-size: 14px; color: var(--sub); margin: 0 0 10px; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+  .opt { display: block; border: 1.5px solid var(--line); border-radius: 8px; padding: 10px 12px 10px 36px; position: relative; cursor: pointer; font-size: 14px; line-height: 1.5; }
+  .opt input { position: absolute; left: 12px; top: 13px; accent-color: var(--accent); }
+  .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .opt b { display: block; font-size: 14.5px; }
+  .opt span { color: var(--sub); }
+  .group-title { margin: 28px 0 0; font-size: 15px; font-weight: 700; color: var(--accent); }
+  .summary { position: sticky; bottom: 12px; background: var(--panel); border: 1.5px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin-top: 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+  .summary .count { font-size: 14px; flex: 1 1 200px; }
+  button { font: inherit; font-size: 14px; border: 1.5px solid var(--accent); background: var(--accent); color: var(--panel); border-radius: 7px; padding: 6px 14px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); }
+  textarea#out { width: 100%; min-height: 150px; margin-top: 10px; font: 13px/1.5 Consolas, monospace; background: var(--code-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: none; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--sub); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>HandRelay 개발 계획 <span class="sub" style="font-weight:400">3~9회차</span></h1>
+  <p class="lead">웹캠으로 가상 로봇팔을 조종해 블록을 옮기고, 손이 가려지면 멈추고, 그 과정을 기록해 Unreal에서 다시 보는 데까지의 계획입니다. 2026-12-10 기준, 저장소와 실행 중인 환경에서 확인한 사실을 바탕으로 썼습니다.</p>
+</header>
+
+<nav class="toc"><div>
+  <a href="#now">지금 위치</a>
+  <a href="#journey">사용 순서</a>
+  <a href="#dataflow">데이터 흐름</a>
+  <a href="#screens">만들 화면</a>
+  <a href="#sessions">회차별 계획</a>
+  <a href="#decisions">결정할 것</a>
+  <a href="#unknowns">아직 모르는 것</a>
+</div></nav>
+
+<main>
+
+<!-- ───────────── 지금 위치 ───────────── -->
+<h2 id="now">지금 위치</h2>
+<p class="lead">계획표보다 앞서 있는 부분과 뒤에 있는 부분이 섞여 있습니다. 웹캠 조종은 이미 한 번 만들어 뒀고, 물리 시뮬레이터와 Unreal은 아직 시작하지 않았습니다.</p>
+
+<div class="progress">
+  <div class="done"><b>1회차 ✓</b>키보드로 팔 움직이기</div>
+  <div class="now"><b>2회차 ◐</b>도구는 완성. y축 두 방향 실험이 남음</div>
+  <div><b>3회차</b>Unreal에서 점 하나로 재생</div>
+  <div><b>4회차</b>Gazebo에서 블록 집기</div>
+  <div class="now"><b>5회차 ◐</b>웹캠 연결. 기본 조종은 이미 있음</div>
+  <div><b>6회차</b>손 놓치면 정지, 명시적 재개</div>
+  <div><b>7회차</b>기록과 재시험</div>
+  <div><b>8회차</b>Unreal에서 팔과 이벤트 재생</div>
+  <div><b>9회차</b>반복 검증, 문서, 영상</div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>이미 되는 것</h3>
+    <ul>
+      <li>MoveIt Servo 공식 데모 (ROS 2 Jazzy, Docker, RViz)</li>
+      <li>한 축 이동 명령 <code>scripts/axis.sh</code></li>
+      <li>명령·관절·집게 위치를 시각과 함께 남기는 <code>scripts/record.sh</code></li>
+      <li>웹캠 손 추적 → UDP → 팔 이동 (<code>tracker/</code>, <code>teleop/</code>)</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>아직 없는 것</h3>
+    <ul>
+      <li>물리 시뮬레이터, 집게 여닫기, 블록</li>
+      <li>손을 놓친 뒤 <b>대기</b>하는 동작 (지금은 손이 다시 보이면 곧바로 이어 움직임)</li>
+      <li>손 입력·이벤트 기록과 재시험</li>
+      <li>Unreal 프로젝트 전체</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ───────────── 사용 순서 ───────────── -->
+<h2 id="journey">사용자가 거치는 순서</h2>
+<p class="lead">완성된 첫 버전을 쓰는 사람이 겪는 일입니다. 색이 있는 칸은 사람이 키를 누르는 순간과, 시스템이 스스로 멈추는 순간입니다.</p>
+
+<div class="card">
+  <div class="lane">
+    <div class="name">① 정상 작업</div>
+    <div class="steps">
+      <div class="step"><b>준비</b>시뮬레이터와 웹캠 창을 켠다</div>
+      <div class="step key"><b>Space</b>손을 보이고 조종 시작. 이때 손 위치가 기준점</div>
+      <div class="step"><b>손 이동</b>집게를 블록 위로 가져간다</div>
+      <div class="step"><b>키보드 + 손가락</b>높이를 낮추고 엄지·검지를 모아 집는다</div>
+      <div class="step"><b>손 이동</b>목표 구역 위로 옮겨 손가락을 벌린다</div>
+      <div class="step"><b>판정</b>블록이 구역 안이면 성공. 기록이 저장된다</div>
+    </div>
+  </div>
+  <div class="lane">
+    <div class="name">② 옮기는 도중 손이 가려질 때</div>
+    <div class="steps">
+      <div class="step"><b>조종 중</b>손이 카메라에서 사라진다</div>
+      <div class="step auto"><b>자동</b>팔이 멈춘다. 정지 시각과 이유가 기록된다</div>
+      <div class="step"><b>대기</b>손이 다른 곳에 다시 보여도 팔은 그대로</div>
+      <div class="step key"><b>Space</b>지금 손 위치를 새 기준점으로 잡고 재개</div>
+      <div class="step"><b>이어서</b>①의 남은 단계를 계속한다</div>
+    </div>
+  </div>
+  <div class="lane">
+    <div class="name">③ 나중에 다시 볼 때</div>
+    <div class="steps">
+      <div class="step"><b>기록 선택</b>실패한 시도의 기록 폴더를 고른다</div>
+      <div class="step"><b>재시험</b>저장된 손 입력만 다시 넣어 지금의 제어 코드가 어떻게 반응하는지 본다</div>
+      <div class="step"><b>Unreal 재생</b>시간축에서 정지 표시를 눌러 그 순간의 팔 자세와 이유를 확인한다</div>
+    </div>
+  </div>
+</div>
+
+<figure class="card">
+  <svg viewBox="0 0 760 210" role="img" aria-label="제어 노드의 두 가지 상태">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink)"/></marker>
+      <marker id="arr-sub" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--sub)"/></marker>
+      <marker id="arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+    </defs>
+    <path class="d-arrow" d="M40,105 H128"/>
+    <text class="d-label" x="40" y="96">시작</text>
+    <rect class="d-box" x="130" y="70" width="170" height="70" rx="35"/>
+    <text class="d-title" x="215" y="100" text-anchor="middle">대기</text>
+    <text class="d-sub" x="215" y="118" text-anchor="middle">명령을 보내지 않는다</text>
+    <rect class="d-box new" x="500" y="70" width="170" height="70" rx="35"/>
+    <text class="d-title" x="585" y="100" text-anchor="middle">조종</text>
+    <text class="d-sub" x="585" y="118" text-anchor="middle">손 이동량을 명령으로 보낸다</text>
+    <path class="d-arrow loop" d="M290,82 C360,40 440,40 510,82"/>
+    <text class="d-label" x="400" y="30" text-anchor="middle">재개 입력 + 손이 보임</text>
+    <text class="d-label" x="400" y="45" text-anchor="middle" style="fill:var(--accent)">지금 손 위치가 새 기준점</text>
+    <path class="d-arrow" d="M510,128 C440,170 360,170 290,128"/>
+    <text class="d-label" x="400" y="178" text-anchor="middle">손 입력이 유효하지 않음</text>
+    <text class="d-label" x="400" y="193" text-anchor="middle" style="fill:var(--warn)">정지 이벤트와 이유를 기록</text>
+    <path class="d-arrow tap" d="M170,72 C130,20 240,10 232,68"/>
+    <text class="d-label" x="110" y="22">손이 다시 보여도 그대로</text>
+  </svg>
+  <figcaption>제어 노드가 가질 상태는 둘뿐입니다. 지금 코드는 손이 다시 보이면 스스로 "조종"으로 돌아가는데, 6회차에서 이 길을 막고 재개 입력으로만 넘어가게 바꿉니다.</figcaption>
+</figure>
+
+<!-- ───────────── 데이터 흐름 ───────────── -->
+<h2 id="dataflow">데이터가 처리되는 흐름</h2>
+<p class="lead">손의 움직임이 팔의 움직임이 되고, 그 결과가 파일을 거쳐 Unreal 화면이 되기까지입니다. 화살표 위 글자는 실제 토픽이나 전송 방식의 이름입니다.</p>
+
+<figure class="card">
+  <svg viewBox="0 0 1000 640" role="img" aria-label="데이터 흐름">
+    <!-- lanes -->
+    <rect class="d-lane" x="6" y="14" width="988" height="100" rx="8"/>
+    <text class="d-lane-label" x="18" y="34">Windows</text>
+    <rect class="d-lane" x="6" y="128" width="988" height="300" rx="8"/>
+    <text class="d-lane-label" x="18" y="148">WSL 컨테이너 (ROS 2)</text>
+    <rect class="d-lane" x="6" y="442" width="988" height="84" rx="8"/>
+    <text class="d-lane-label" x="18" y="462">파일</text>
+    <rect class="d-lane" x="6" y="540" width="988" height="88" rx="8"/>
+    <text class="d-lane-label" x="18" y="560">Unreal (Windows / macOS)</text>
+
+    <!-- Windows -->
+    <rect class="d-box" x="130" y="42" width="110" height="52" rx="6"/>
+    <text class="d-title" x="185" y="72" text-anchor="middle">웹캠</text>
+    <path class="d-arrow" d="M240,68 H298"/>
+    <rect class="d-box change" x="300" y="42" width="240" height="52" rx="6"/>
+    <text class="d-title" x="420" y="64" text-anchor="middle">손 추적기 hand_tracker.py</text>
+    <text class="d-sub" x="420" y="82" text-anchor="middle">손 위치 + 손가락 벌림 + 누른 키</text>
+    <path class="d-arrow" d="M400,94 V168"/>
+    <text class="d-label" x="408" y="124">UDP 5005</text>
+
+    <!-- ROS row 1 -->
+    <rect class="d-box new" x="300" y="170" width="170" height="56" rx="6"/>
+    <text class="d-title" x="385" y="193" text-anchor="middle">입력 다리 노드</text>
+    <text class="d-sub" x="385" y="211" text-anchor="middle">UDP를 ROS 토픽으로</text>
+    <path class="d-arrow" d="M470,198 H528"/>
+    <text class="d-label" x="499" y="214" text-anchor="middle">/hand</text>
+    <rect class="d-box change" x="530" y="170" width="180" height="56" rx="6"/>
+    <text class="d-title" x="620" y="193" text-anchor="middle">제어 노드</text>
+    <text class="d-sub" x="620" y="211" text-anchor="middle">대기/조종 판단 · 좌표 매핑</text>
+    <path class="d-arrow" d="M710,198 H798"/>
+    <text class="d-label" x="754" y="183" text-anchor="middle">delta_twist</text>
+    <text class="d-label" x="754" y="216" text-anchor="middle">집게 속도</text>
+    <rect class="d-box" x="800" y="170" width="150" height="56" rx="6"/>
+    <text class="d-title" x="875" y="193" text-anchor="middle">MoveIt Servo</text>
+    <text class="d-sub" x="875" y="211" text-anchor="middle">집게 속도 → 관절 명령</text>
+
+    <!-- ROS row 2 -->
+    <path class="d-arrow" d="M875,226 V288"/>
+    <text class="d-label" x="883" y="262">joint_trajectory</text>
+    <rect class="d-box" x="800" y="290" width="150" height="56" rx="6"/>
+    <text class="d-title" x="875" y="313" text-anchor="middle">팔 제어기</text>
+    <text class="d-sub" x="875" y="331" text-anchor="middle">ros2_control</text>
+    <path class="d-arrow" d="M800,318 H712"/>
+    <rect class="d-box new" x="530" y="290" width="180" height="56" rx="6"/>
+    <text class="d-title" x="620" y="313" text-anchor="middle">Gazebo</text>
+    <text class="d-sub" x="620" y="331" text-anchor="middle">팔 · 집게 · 블록의 물리</text>
+    <path class="d-arrow" d="M570,226 V258 H410 V288"/>
+    <text class="d-label" x="420" y="252">집게 여닫기</text>
+    <rect class="d-box new" x="300" y="290" width="170" height="56" rx="6"/>
+    <text class="d-title" x="385" y="313" text-anchor="middle">집게 제어기</text>
+    <text class="d-sub" x="385" y="331" text-anchor="middle">ros2_control</text>
+    <path class="d-arrow" d="M470,318 H528"/>
+
+    <!-- recorder -->
+    <rect class="d-box change" x="130" y="376" width="820" height="38" rx="6"/>
+    <text class="d-title" x="540" y="400" text-anchor="middle">기록: 손 입력 · 명령 · 관절 상태 · 집게와 블록 위치 · 정지/재개 이벤트 (모두 같은 시계)</text>
+    <path class="d-arrow tap" d="M340,226 V250 H250 V374"/>
+    <path class="d-arrow tap" d="M680,226 V246 H755 V374"/>
+    <text class="d-label" x="762" y="366">명령 · 이벤트</text>
+    <path class="d-arrow tap" d="M620,346 V374"/>
+    <text class="d-label" x="628" y="364">/joint_states · /tf</text>
+
+    <!-- files -->
+    <path class="d-arrow" d="M385,414 V468"/>
+    <rect class="d-box new" x="300" y="470" width="170" height="44" rx="6"/>
+    <text class="d-title" x="385" y="497" text-anchor="middle">records/run01</text>
+    <path class="d-arrow" d="M470,492 H558"/>
+    <text class="d-label" x="514" y="484" text-anchor="middle">내보내기</text>
+    <rect class="d-box new" x="560" y="470" width="190" height="44" rx="6"/>
+    <text class="d-title" x="655" y="497" text-anchor="middle">재생용 파일 (CSV)</text>
+    <path class="d-arrow loop" d="M300,492 H90 V160 H499 V192"/>
+    <text class="d-label" x="98" y="300" style="fill:var(--accent)">재시험:</text>
+    <text class="d-label" x="98" y="315" style="fill:var(--accent)">손 입력만</text>
+    <text class="d-label" x="98" y="330" style="fill:var(--accent)">다시 넣는다</text>
+
+    <!-- unreal -->
+    <path class="d-arrow" d="M655,514 V566"/>
+    <rect class="d-box new" x="560" y="568" width="190" height="46" rx="6"/>
+    <text class="d-title" x="655" y="588" text-anchor="middle">읽기 · 좌표 변환</text>
+    <text class="d-sub" x="655" y="604" text-anchor="middle">m → cm, 오른손 → 왼손</text>
+    <path class="d-arrow" d="M750,591 H798"/>
+    <rect class="d-box new" x="800" y="568" width="150" height="46" rx="6"/>
+    <text class="d-title" x="875" y="596" text-anchor="middle">시간축 재생 화면</text>
+  </svg>
+  <div class="legend">
+    <span><i></i>이미 있고 그대로 씀</span>
+    <span><i class="change"></i>이미 있고 고침</span>
+    <span><i class="new"></i>새로 만듦</span>
+  </div>
+  <figcaption>핵심은 가운데 줄입니다. 명령은 <code>delta_twist</code>에서 보고, 실제 움직임은 Gazebo가 돌려주는 <code>/joint_states</code>와 <code>/tf</code>에서 봅니다. 이 둘을 같은 시계로 기록해야 "언제 정지를 요청했고 언제 실제로 멈췄는가"에 답할 수 있습니다.</figcaption>
+</figure>
+
+<!-- ───────────── 화면 ───────────── -->
+<h2 id="screens">실제로 만들어질 화면</h2>
+<p class="lead">사람이 보게 되는 화면은 네 가지입니다. 숫자는 모두 예시 값입니다.</p>
+
+<h3 style="margin-top:22px">1. 웹캠 창 <span class="tag change">고침 · 5~6회차</span></h3>
+<p class="sub">조종하는 동안 계속 보는 창입니다. 이 창에 키보드 포커스가 있으므로 높이와 재개 키도 여기서 받는 안을 추천합니다. OpenCV 글꼴은 한글을 못 그려서 창 안의 글자는 영어입니다.</p>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="hand" viewBox="0 0 320 240">
+    <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M160,205 L132,186 L116,166 L112,146 L120,128"/>
+      <path d="M160,205 L140,150 L135,120 L131,100 L128,84"/>
+      <path d="M140,150 L158,145 L176,150 L191,160 L160,205"/>
+      <path d="M158,145 L158,112 L158,90 L158,72"/>
+      <path d="M176,150 L179,120 L181,100 L182,85"/>
+      <path d="M191,160 L197,138 L201,122 L204,109"/>
+    </g>
+  </symbol>
+</svg>
+<div class="grid3">
+  <div class="mock">
+    <div class="bar"><span>HandRelay tracker</span><span>조종 중</span></div>
+    <div class="body"><svg viewBox="0 0 320 240">
+      <rect width="320" height="240" fill="#2b3038"/>
+      <use href="#hand" style="color:#00e04a"/>
+      <circle cx="163" cy="166" r="7" fill="#ffe600"/>
+      <path d="M96,196 h16 M104,188 v16" stroke="#fff" stroke-width="2"/>
+      <path d="M104,196 L163,166" stroke="#fff" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <path d="M120,128 L128,84" stroke="#ff9d2e" stroke-width="2"/>
+      <text x="10" y="26" style="fill:#00e04a;font:700 16px Consolas,monospace">ACTIVE</text>
+      <text x="310" y="26" text-anchor="end" style="fill:#fff;font:13px Consolas,monospace">z 0.23 m</text>
+      <text x="310" y="46" text-anchor="end" style="fill:#ff9d2e;font:13px Consolas,monospace">grip open</text>
+      <text x="10" y="230" style="fill:#c9ced6;font:11px Consolas,monospace">W/S height   SPACE resume   Q quit</text>
+    </svg></div>
+  </div>
+  <div class="mock">
+    <div class="bar"><span>HandRelay tracker</span><span>손을 놓침</span></div>
+    <div class="body"><svg viewBox="0 0 320 240">
+      <rect width="320" height="240" fill="#2b3038"/>
+      <text x="10" y="26" style="fill:#ff5a4f;font:700 16px Consolas,monospace">STOPPED: hand lost</text>
+      <text x="160" y="128" text-anchor="middle" style="fill:#8b95a3;font:13px Consolas,monospace">show your hand</text>
+      <text x="310" y="46" text-anchor="end" style="fill:#fff;font:13px Consolas,monospace">z 0.23 m</text>
+      <text x="10" y="230" style="fill:#c9ced6;font:11px Consolas,monospace">W/S height   SPACE resume   Q quit</text>
+    </svg></div>
+  </div>
+  <div class="mock">
+    <div class="bar"><span>HandRelay tracker</span><span>다시 보임, 대기</span></div>
+    <div class="body"><svg viewBox="0 0 320 240">
+      <rect width="320" height="240" fill="#2b3038"/>
+      <g transform="translate(70,-20)"><use href="#hand" width="320" height="240" style="color:#9aa3ae"/><circle cx="163" cy="166" r="7" fill="#9aa3ae"/></g>
+      <text x="10" y="26" style="fill:#ffc04a;font:700 16px Consolas,monospace">WAITING: press SPACE</text>
+      <text x="310" y="46" text-anchor="end" style="fill:#fff;font:13px Consolas,monospace">z 0.23 m</text>
+      <text x="10" y="230" style="fill:#c9ced6;font:11px Consolas,monospace">W/S height   SPACE resume   Q quit</text>
+    </svg></div>
+  </div>
+</div>
+<p class="sub">흰 십자는 기준점, 점선은 기준점에서 지금 손까지의 이동량입니다. 주황 선은 엄지와 검지 끝 사이 거리로, 이 값이 작아지면 집게를 닫습니다. 손이 다시 보여도 회색으로만 그려 "아직 따라가지 않는다"는 것을 보여줍니다.</p>
+
+<h3 style="margin-top:30px">2. 작업 셀 (Gazebo) <span class="tag new">새로 · 4회차</span></h3>
+<div class="grid2">
+  <figure class="mock" style="margin:0">
+    <div class="bar"><span>위에서 본 배치 (제안)</span><span>1칸 = 10 cm</span></div>
+    <svg viewBox="0 0 460 300" style="background:var(--panel)">
+      <defs><pattern id="g10" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40,0 H0 V40" fill="none" stroke="var(--line)" stroke-width="1"/></pattern></defs>
+      <rect x="20" y="10" width="420" height="280" fill="url(#g10)" stroke="var(--line)"/>
+      <path d="M390,10 A340,340 0 0 1 390,290" fill="none" stroke="var(--sub)" stroke-dasharray="5 5"/>
+      <text class="d-label" x="386" y="30" text-anchor="end">팔이 닿는 한계 (약 0.85 m)</text>
+      <circle cx="80" cy="150" r="22" fill="var(--have-soft)" stroke="var(--have)" stroke-width="1.5"/>
+      <text class="d-sub" x="80" y="190" text-anchor="middle">로봇 바닥</text>
+      <text class="d-sub" x="80" y="204" text-anchor="middle">panda_link0</text>
+      <path d="M80,150 H150" stroke="#d64545" stroke-width="2.5" marker-end="url(#arr)"/>
+      <text x="154" y="146" style="font-size:12px;fill:#d64545;font-weight:700">x 앞</text>
+      <path d="M80,150 V82" stroke="#2c9a4b" stroke-width="2.5" marker-end="url(#arr)"/>
+      <text x="88" y="84" style="font-size:12px;fill:#2c9a4b;font-weight:700">y 왼쪽</text>
+      <rect x="270" y="80" width="20" height="20" fill="#d64545"/>
+      <text class="d-sub" x="298" y="88">블록 (5 cm)</text>
+      <text class="d-sub" x="298" y="102">x 0.50, y +0.15</text>
+      <rect x="256" y="186" width="48" height="48" fill="none" stroke="#2c9a4b" stroke-width="2" stroke-dasharray="5 4"/>
+      <text class="d-sub" x="312" y="206">목표 구역 (12 cm)</text>
+      <text class="d-sub" x="312" y="220">x 0.50, y −0.15</text>
+      <path d="M280,104 V180" stroke="var(--sub)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-sub)"/>
+    </svg>
+  </figure>
+  <div class="card" style="margin:0">
+    <h3>이 화면에서 확인하는 것</h3>
+    <ul>
+      <li>집게가 닫힐 때 블록이 손가락 사이에 <b>끼어서</b> 따라 올라오는가 (뚫고 지나가거나 튕겨 나가지 않는가)</li>
+      <li>놓은 뒤 블록의 중심이 초록 구역 안에 있는가. 이 위치는 Gazebo가 알려주는 값으로 판정한다</li>
+      <li>RViz는 "팔이 어디 있다고 계산되는가"를, Gazebo는 "물리적으로 무슨 일이 일어났는가"를 보여준다. 둘이 다르면 그 차이가 단서다</li>
+    </ul>
+    <p class="sub">블록과 구역의 위치·크기는 제안입니다. 4회차에 팔이 편하게 닿는 범위를 재 보고 확정합니다.</p>
+  </div>
+</div>
+
+<h3 style="margin-top:30px">3. Unreal 재생 화면 <span class="tag new">새로 · 3회차에 점, 8회차에 팔</span></h3>
+<p class="sub">3회차에는 아래 화면에서 팔 대신 점 하나와 지나간 자취만 나옵니다. 8회차에 팔, 블록, 이벤트 표시가 붙어 이 모습이 됩니다.</p>
+<div class="mock">
+  <div class="bar"><span>HandRelayReplay — records/occlusion01</span><span>Unreal Editor에서 Play</span></div>
+  <div class="body"><svg viewBox="0 0 960 540">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232832"/><stop offset="1" stop-color="#15181d"/></linearGradient>
+      <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#4a4f58"/><path d="M0,0 V6" stroke="#6a707a" stroke-width="2"/></pattern>
+    </defs>
+    <rect width="960" height="540" fill="url(#sky)"/>
+    <!-- table -->
+    <polygon points="110,385 640,385 730,295 200,295" fill="#3a404a" stroke="#565d69"/>
+    <polygon points="110,385 640,385 640,399 110,399" fill="#2c3139"/>
+    <!-- goal zone -->
+    <polygon points="520,372 590,372 606,356 536,356" fill="none" stroke="#5fd487" stroke-width="2" stroke-dasharray="6 4"/>
+    <!-- trail -->
+    <path d="M330,250 C370,232 420,236 452,262 C462,270 468,290 470,300" fill="none" stroke="#5cc0e0" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>
+    <path d="M470,300 C490,270 520,262 545,268" fill="none" stroke="#5cc0e0" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- arm -->
+    <g stroke="#d5d9df" stroke-width="20" stroke-linecap="round" fill="none">
+      <path d="M240,350 V290"/><path d="M240,290 L330,200"/><path d="M330,200 L470,210"/><path d="M470,210 L545,250"/>
+    </g>
+    <g fill="#7e8794"><circle cx="240" cy="290" r="9"/><circle cx="330" cy="200" r="9"/><circle cx="470" cy="210" r="9"/></g>
+    <ellipse cx="240" cy="356" rx="30" ry="10" fill="#9aa2ad"/>
+    <g stroke="#d5d9df" stroke-width="7" stroke-linecap="round"><path d="M534,254 V282"/><path d="M558,254 V282"/><path d="M530,252 H562"/></g>
+    <rect x="536" y="266" width="20" height="20" fill="#e05252"/>
+    <circle cx="546" cy="268" r="4" fill="#5cc0e0"/>
+    <!-- gizmo -->
+    <g transform="translate(60,340)" stroke-width="2.5">
+      <path d="M0,0 H36" stroke="#e05252"/><path d="M0,0 L22,-18" stroke="#5fd487"/><path d="M0,0 V-38" stroke="#5c9de0"/>
+      <text x="40" y="4" style="fill:#e05252;font-size:12px">X</text><text x="26" y="-20" style="fill:#5fd487;font-size:12px">Y</text><text x="-4" y="-44" style="fill:#5c9de0;font-size:12px">Z</text>
+    </g>
+    <!-- info panel -->
+    <rect x="716" y="24" width="222" height="226" rx="8" fill="#0d0f12" opacity=".82"/>
+    <g style="font-size:13px">
+      <text x="732" y="52" style="fill:#8b95a3">시각</text><text x="924" y="52" text-anchor="end" style="fill:#fff;font-weight:700">12.84 s</text>
+      <text x="732" y="78" style="fill:#8b95a3">상태</text><text x="924" y="78" text-anchor="end" style="fill:#ffc04a;font-weight:700">대기 (정지)</text>
+      <text x="732" y="104" style="fill:#8b95a3">집게 위치 (m)</text>
+      <text x="924" y="124" text-anchor="end" style="fill:#fff;font-family:Consolas,monospace">0.512  −0.021  0.231</text>
+      <path d="M732,140 H924" stroke="#343941"/>
+      <text x="732" y="164" style="fill:#8b95a3">정지 이유</text><text x="924" y="164" text-anchor="end" style="fill:#ff8a80">손 놓침</text>
+      <text x="732" y="190" style="fill:#8b95a3">마지막 유효 입력</text><text x="924" y="190" text-anchor="end" style="fill:#fff">12.41 s</text>
+      <text x="732" y="212" style="fill:#8b95a3">정지 요청</text><text x="924" y="212" text-anchor="end" style="fill:#fff">12.61 s</text>
+      <text x="732" y="234" style="fill:#8b95a3">실제 정지</text><text x="924" y="234" text-anchor="end" style="fill:#fff">12.80 s <tspan style="fill:#8b95a3">(+0.39)</tspan></text>
+    </g>
+    <!-- zoom inset -->
+    <rect x="330" y="416" width="290" height="40" rx="6" fill="#0d0f12" opacity=".82"/>
+    <path d="M350,446 H600" stroke="#565d69" stroke-width="2"/>
+    <g style="font-size:10.5px">
+      <path d="M380,438 V452" stroke="#ffc04a" stroke-width="2"/><text x="380" y="432" text-anchor="middle" style="fill:#ffc04a">마지막 입력</text>
+      <path d="M475,438 V452" stroke="#ff8a80" stroke-width="2"/><text x="475" y="432" text-anchor="middle" style="fill:#ff8a80">정지 요청</text>
+      <path d="M565,438 V452" stroke="#fff" stroke-width="2"/><text x="565" y="432" text-anchor="middle" style="fill:#fff">실제 정지</text>
+    </g>
+    <path d="M440,456 L466,474 M510,456 L474,474" stroke="#565d69"/>
+    <!-- timeline -->
+    <rect x="0" y="470" width="960" height="70" fill="#0d0f12"/>
+    <text x="22" y="512" style="fill:#fff;font-size:20px">❚❚</text>
+    <text x="64" y="510" style="fill:#8b95a3;font-size:12px">1.0×</text>
+    <rect x="110" y="496" width="356" height="12" fill="#2f7fa0"/>
+    <rect x="466" y="496" width="118" height="12" fill="url(#hatch)"/>
+    <rect x="584" y="496" width="336" height="12" fill="#2f7fa0"/>
+    <g style="font-size:11px">
+      <path d="M318,490 V514" stroke="#5fd487" stroke-width="2"/><text x="318" y="486" text-anchor="middle" style="fill:#5fd487">집기</text>
+      <path d="M466,490 V514" stroke="#ff8a80" stroke-width="2"/><text x="462" y="486" text-anchor="end" style="fill:#ff8a80">정지</text>
+      <path d="M584,490 V514" stroke="#5cc0e0" stroke-width="2"/><text x="584" y="486" text-anchor="middle" style="fill:#5cc0e0">재개</text>
+      <path d="M836,490 V514" stroke="#5fd487" stroke-width="2"/><text x="836" y="486" text-anchor="middle" style="fill:#5fd487">놓기</text>
+    </g>
+    <path d="M472,484 V520" stroke="#fff" stroke-width="2"/><circle cx="472" cy="484" r="5" fill="#fff"/>
+    <text x="110" y="530" style="fill:#8b95a3;font-size:11px">0 s</text>
+    <text x="920" y="530" text-anchor="end" style="fill:#8b95a3;font-size:11px">26.0 s</text>
+    <text x="515" y="530" text-anchor="middle" style="fill:#8b95a3;font-size:11px">◀ 이전 이벤트 · 다음 이벤트 ▶</text>
+  </svg></div>
+</div>
+<p class="sub">시간축의 빗금 구간이 "대기"입니다. 정지 표시로 건너뛰면 오른쪽 위에 이유와 세 시각이 나옵니다. 세 시각은 서로 0.4초 안에 몰려 있어 시간축에서는 한 점처럼 보이므로 확대해서 따로 보여줍니다.</p>
+
+<h3 style="margin-top:30px">4. 검증 요약 (터미널) <span class="tag new">새로 · 9회차</span></h3>
+<div class="mock">
+  <div class="bar"><span>터미널</span><span>완료 기준의 숫자를 기록에서 뽑는다</span></div>
+  <div class="term"><span class="m">$</span> ./scripts/report.sh records/
+<span class="y">블록 운반 5회</span>
+  run01  <span class="g">성공</span>  블록 중심이 목표에서 1.2 cm
+  run02  <span class="g">성공</span>  블록 중심이 목표에서 2.8 cm
+  run03  <span class="r">실패</span>  들어 올리다 블록이 미끄러짐 (t = 9.4 s)
+  run04  <span class="g">성공</span>  블록 중심이 목표에서 0.9 cm
+  run05  <span class="g">성공</span>  블록 중심이 목표에서 3.1 cm
+  <span class="m">성공 4 / 5</span>
+
+<span class="y">손 가려짐 3회</span>        마지막 유효 입력 → 정지 요청 → 실제 정지     재개 전 이동
+  occlusion01            0.20 s        0.19 s   <span class="m">합 0.39 s</span>     0.0 mm
+  occlusion02            0.20 s        0.21 s   <span class="m">합 0.41 s</span>     0.0 mm
+  occlusion03            0.20 s        0.18 s   <span class="m">합 0.38 s</span>     0.0 mm</div>
+</div>
+
+<!-- ───────────── 회차별 ───────────── -->
+<h2 id="sessions">회차별 계획</h2>
+<p class="lead">회차마다 목표 한 문장, 바뀌는 코드, 직접 바꿔 볼 값 하나, 끝났다고 볼 기준을 적었습니다. 걸리는 날짜는 제 추정입니다.</p>
+
+<!-- 3 -->
+<div class="card session">
+  <div class="head"><span class="no">3회차</span><h3>Unreal에서 점 하나로 재생</h3><span class="sub">1~2일</span></div>
+  <p class="goal">2회차에 만든 <code>states.csv</code>를 Unreal이 읽어, 집게가 지나간 길을 점 하나가 같은 빠르기로 따라간다.</p>
+  <dl class="kv">
+    <dt>만드는 것</dt><dd>Unreal C++ 프로젝트 하나와 액터 하나. 파일을 읽고, 좌표를 바꾸고, 재생 시간에 맞는 위치에 점을 둔다.</dd>
+    <dt>이미 준비된 것</dt><dd>기록 형식 (<code>stamp, t, x, y, z, qx, qy, qz, qw, 관절…</code>). Unreal 5.8.4와 Visual Studio 2022가 Windows에 설치돼 있다.</dd>
+    <dt>바꿔 볼 값</dt><dd>아래 변환의 <b>y 부호</b>와 <b>배율 100</b>. 부호를 일부러 안 뒤집고 y축 기록을 틀어 보면 거울상이 된다.</dd>
+    <dt>끝 기준</dt><dd>x, y, z 한 축씩 움직인 기록 세 개를 틀었을 때, 방향과 거리(약 10.4 cm)가 ROS 기록과 같다. 재생에 걸린 시간이 기록의 <code>t</code>와 같다.</dd>
+  </dl>
+  <div class="file">unreal/…/ReplayPoint.cpp (새 파일)</div>
+<pre><code><span class="c">// ROS    : 오른손 좌표계, m,  x 앞 · y 왼쪽 · z 위</span>
+<span class="c">// Unreal : 왼손 좌표계,  cm, X 앞 · Y 오른쪽 · Z 위</span>
+FVector RosToUnreal(double x, double y, double z)
+{
+    return FVector(x, -y, z) * 100.0;      <span class="c">// ← 내가 예측하고 검증할 줄</span>
+}
+
+void AReplayPoint::Tick(float Dt)
+{
+    PlayTime += Dt * Speed;
+    while (Index + 1 &lt; Samples.Num() &amp;&amp; Samples[Index + 1].T &lt;= PlayTime) ++Index;
+    SetActorLocation(Samples[Index].Position);   <span class="c">// 기록은 100 Hz 라 보간 없이도 매끄럽다</span>
+}</code></pre>
+</div>
+
+<!-- 4 -->
+<div class="card session">
+  <div class="head"><span class="no">4회차</span><h3>Gazebo에서 블록을 집고 놓기</h3><span class="sub">2~4일</span><span class="tag risk">가장 불확실</span></div>
+  <p class="goal">웹캠 없이, 키보드와 명령만으로 Gazebo 안의 블록을 집어 목표 구역에 놓는다.</p>
+  <dl class="kv">
+    <dt>확인한 사실</dt><dd>지금 이미지에는 Gazebo가 없다. apt에는 <code>ros-jazzy-ros-gz</code>와 <code>ros-jazzy-gz-ros2-control</code>이 있다. 설치된 Panda 모델에는 <b>질량 정보(<code>&lt;inertial&gt;</code>)가 0개</b>라서 그대로는 물리 시뮬레이션에 넣을 수 없다.</dd>
+    <dt>작은 단계</dt><dd>① 팔만 띄워 중력에 버티는지 → ② <code>axis.sh</code>가 Gazebo의 팔에서도 그대로 되는지 → ③ 집게 여닫기 → ④ 블록 들어 올리기 → ⑤ 목표 구역에 놓기. 한 단계가 될 때마다 다음으로 간다.</dd>
+    <dt>바꿔 볼 값</dt><dd>블록의 마찰 계수. 낮추면 미끄러지는 것을 보고, 얼마부터 들리는지 찾는다.</dd>
+    <dt>끝 기준</dt><dd>같은 명령 순서로 3번 연속 블록을 들어 옮긴다. 블록 위치를 Gazebo에서 읽어 구역 안인지 숫자로 확인한다.</dd>
+    <dt>막히면</dt><dd>이틀 안에 ④가 안 되면 아래 "결정할 것"의 팔 선택과 집기 방식을 다시 고른다.</dd>
+  </dl>
+  <div class="file">docker/Dockerfile (새 파일) — 공식 이미지 위에 Gazebo만 얹는다</div>
+<pre><code>FROM moveit/moveit2:jazzy-release
+RUN apt-get update &amp;&amp; apt-get install -y \
+    ros-jazzy-ros-gz ros-jazzy-gz-ros2-control</code></pre>
+  <div class="file">로봇 모델 — 하드웨어를 가짜에서 Gazebo로 바꾸고, 링크마다 질량을 넣는다</div>
+<pre><code><span class="d">- &lt;plugin&gt;mock_components/GenericSystem&lt;/plugin&gt;</span>
+<span class="a">+ &lt;plugin&gt;gz_ros2_control/GazeboSimSystem&lt;/plugin&gt;</span>
+
+<span class="a">+ &lt;inertial&gt;                       &lt;!-- 링크 11개에 각각. 값은 Franka 공개 모델에서 가져온다 --&gt;</span>
+<span class="a">+   &lt;mass value="…"/&gt; &lt;inertia ixx="…" … /&gt;</span>
+<span class="a">+ &lt;/inertial&gt;</span></code></pre>
+</div>
+
+<!-- 5 -->
+<div class="card session">
+  <div class="head"><span class="no">5회차</span><h3>웹캠 손 입력을 작업대 평면에 연결</h3><span class="sub">1~2일</span><span class="tag have">절반은 이미 있음</span></div>
+  <p class="goal">손을 움직이면 집게가 작업대 위 평면에서 움직이고, 높이는 키보드로, 집기는 엄지와 검지로 한다.</p>
+  <dl class="kv">
+    <dt>지금과 다른 점</dt><dd>지금은 화면 위아래가 팔의 높이(z)이고 손 크기가 앞뒤(x)다. 첫 버전의 정의에 맞춰 화면 위아래를 앞뒤로 바꾸고, 높이는 키로 뺀다. 부정확했던 손 크기 추정은 쓰지 않게 된다.</dd>
+    <dt>바꿔 볼 값</dt><dd><code>gain</code> (손이 화면 너비만큼 움직일 때 집게가 가는 거리). 0.3과 0.9로 같은 동작을 해 보고 블록 위에 맞추기 쉬운 값을 고른다.</dd>
+    <dt>끝 기준</dt><dd>손만으로 블록을 집어 구역에 놓는 것을 한 번 성공한다. 화면 속 손 방향과 집게 방향의 대응을 표로 적을 수 있다.</dd>
+  </dl>
+  <div class="file">teleop/hand_teleop.py — 손 이동량을 어느 축에 더할지</div>
+<pre><code><span class="d">- self.remaining[0] += self.depth_gain * (log_size - self.prev[2])   # 손 크기 → 앞뒤</span>
+  self.remaining[1] -= self.gain * dx                                # 화면 좌우 → y
+<span class="d">- self.remaining[2] -= self.gain * dy                                # 화면 상하 → 높이</span>
+<span class="a">+ self.remaining[0] -= self.gain * dy                                # 화면 상하 → 앞뒤</span>
+<span class="a">+ self.remaining[2] += HEIGHT_STEP * height_key                       # W/S 키 → 높이</span></code></pre>
+  <div class="file">tracker/hand_tracker.py — 보내는 내용에 손가락 벌림과 키를 더한다</div>
+<pre><code><span class="a">+ pinch = math.dist(pts[4], pts[8]) / size        # 엄지 끝과 검지 끝 사이, 손 크기로 나눔</span>
+<span class="d">- packet = {"seq": seq, "hand": True, "x": x, "y": y, "size": size}</span>
+<span class="a">+ packet = {"seq": seq, "hand": True, "x": x, "y": y, "pinch": pinch, "key": key}</span></code></pre>
+</div>
+
+<!-- 6 -->
+<div class="card session">
+  <div class="head"><span class="no">6회차</span><h3>손을 놓치면 정지, 명시적으로만 재개</h3><span class="sub">1~2일</span></div>
+  <p class="goal">손이 가려지면 팔이 멈추고, 손이 화면 반대쪽에 다시 나타나도 Space를 누르기 전에는 움직이지 않는다.</p>
+  <dl class="kv">
+    <dt>지금과 다른 점</dt><dd>지금은 손이 다시 보이면 그 자리에서 곧바로 이어진다. 편하지만, 블록을 든 채 엉뚱한 손(또는 얼굴 옆의 손)을 따라갈 수 있다. "대기"라는 상태를 만들어 재개를 사람의 결정으로 돌린다.</dd>
+    <dt>바꿔 볼 값</dt><dd><code>hand_timeout</code> (지금 0.2초). 0.05로 줄이면 추적이 한 프레임만 빠져도 멈추고, 1.0으로 늘리면 손이 사라진 뒤에도 한참 간다. 둘 다 해 보고 값을 정한다.</dd>
+    <dt>끝 기준</dt><dd>손을 가렸다가 화면 반대쪽에 내밀었을 때 집게 위치가 변하지 않는다(기록으로 0 mm 확인). Space 뒤에는 그 자리의 손이 기준점이 되어 팔이 튀지 않는다.</dd>
+  </dl>
+  <div class="file">teleop/hand_teleop.py — tick() 안의 판단</div>
+<pre><code><span class="d">- if not seen:</span>
+<span class="d">-     self.prev = None            # 손이 다시 보이면 그 자리에서 새로 시작한다</span>
+<span class="d">-     return</span>
+<span class="a">+ if self.state == ACTIVE and not hand_valid:</span>
+<span class="a">+     self.state = WAITING</span>
+<span class="a">+     self.publish_event("stop", reason="hand_lost")</span>
+<span class="a">+ elif self.state == WAITING and resume_pressed and hand_valid:</span>
+<span class="a">+     self.prev = None            # 지금 손 위치가 새 기준점</span>
+<span class="a">+     self.state = ACTIVE</span>
+<span class="a">+     self.publish_event("resume")</span>
+<span class="a">+ if self.state != ACTIVE:</span>
+<span class="a">+     return                      # 명령을 보내지 않는다. Servo 가 0.1초 뒤 팔을 세운다</span></code></pre>
+</div>
+
+<!-- 7 -->
+<div class="card session">
+  <div class="head"><span class="no">7회차</span><h3>기록하고, 실패 상황을 다시 시험</h3><span class="sub">2~3일</span></div>
+  <p class="goal">한 번의 시도를 통째로 기록하고, 저장된 손 입력만 다시 넣어 같은 정지가 다시 일어나는지 본다.</p>
+  <dl class="kv">
+    <dt>먼저 할 일</dt><dd>손 입력을 ROS 토픽(<code>/hand</code>)으로 만든다. 지금은 UDP가 제어 노드로 바로 들어가서 기록할 자리가 없다. 다리 노드를 하나 두면 "웹캠에서 온 입력"과 "파일에서 다시 튼 입력"을 제어 노드가 구별하지 않게 된다.</dd>
+    <dt>시계</dt><dd>Gazebo를 쓰면 모든 ROS 시각이 시뮬레이션 시계가 된다. 손 입력은 다리 노드에 <b>도착한 순간</b>의 시각을 찍는다. 웹캠 촬영부터 도착까지의 지연은 이 측정에 들어가지 않는다는 점을 README에 적는다.</dd>
+    <dt>바꿔 볼 값</dt><dd>"멈췄다"고 볼 관절 속도 기준. 너무 크게 잡으면 아직 미끄러지는 중에 멈췄다고 하고, 너무 작게 잡으면 영영 안 멈춘 것이 된다.</dd>
+    <dt>끝 기준</dt><dd>정지 한 건에 대해 세 시각(마지막 유효 입력, 정지 요청, 실제 정지)을 같은 시계로 말할 수 있다. 기록을 다시 틀었을 때 정지 요청이 같은 지점에서 나온다.</dd>
+  </dl>
+  <figure style="margin:14px 0 4px">
+    <svg viewBox="0 0 900 120" role="img" aria-label="정지까지의 시간">
+      <path d="M40,60 H860" stroke="var(--line)" stroke-width="2"/>
+      <rect x="140" y="52" width="250" height="16" fill="var(--change-soft)" stroke="var(--change)"/>
+      <rect x="390" y="52" width="240" height="16" fill="var(--warn-soft)" stroke="var(--warn)"/>
+      <g class="d-label">
+        <path d="M140,40 V80" stroke="var(--ink)" stroke-width="2"/><text x="140" y="30" text-anchor="middle" style="fill:var(--ink);font-weight:600">마지막 유효 입력</text>
+        <path d="M390,40 V80" stroke="var(--ink)" stroke-width="2"/><text x="390" y="30" text-anchor="middle" style="fill:var(--ink);font-weight:600">정지 요청 (명령 중단)</text>
+        <path d="M630,40 V80" stroke="var(--ink)" stroke-width="2"/><text x="630" y="30" text-anchor="middle" style="fill:var(--ink);font-weight:600">팔이 실제로 멈춤</text>
+        <text x="265" y="98" text-anchor="middle">손 입력 만료 시간 (지금 0.2초)</text>
+        <text x="510" y="98" text-anchor="middle">Servo 입력 만료 0.1초 + 감속</text>
+        <text x="265" y="112" text-anchor="middle">제어 노드의 이벤트 기록에서</text>
+        <text x="510" y="112" text-anchor="middle">/joint_states 의 속도에서</text>
+      </g>
+    </svg>
+    <figcaption>오늘 z축 실험에서 잰 값: 마지막 명령 뒤 약 0.2초에 팔이 멈췄습니다(가짜 하드웨어 기준). 앞 구간까지 더하면 0.4초쯤이 예상되지만, 이것은 추정이고 7회차에 Gazebo에서 직접 잽니다.</figcaption>
+  </figure>
+  <div class="file">기록과 재시험 — ROS 표준 도구를 쓰는 안</div>
+<pre><code>ros2 bag record -o records/occlusion01 \
+    /hand /servo_node/delta_twist_cmds /joint_states /tf /handrelay/events
+
+<span class="c"># 재시험: 시뮬레이터를 처음 상태로 돌린 뒤, 손 입력만 다시 넣는다</span>
+ros2 bag play records/occlusion01 --topics /hand</code></pre>
+  <div class="file">recorder/measure_stop.py (새 파일) — 두 시각을 서로 다른 곳에서 읽는다</div>
+<pre><code>stop_requested = events["stop"].stamp                       <span class="c"># 제어 노드가 남긴 이벤트</span>
+arm_stopped = first(s.stamp for s in joint_states           <span class="c"># 시뮬레이터가 돌려준 상태</span>
+                    if s.stamp &gt; stop_requested and max(abs(v) for v in s.velocity) &lt; STOP_SPEED)</code></pre>
+</div>
+
+<!-- 8 -->
+<div class="card session">
+  <div class="head"><span class="no">8회차</span><h3>Unreal에서 팔과 이벤트를 같은 시간축으로 재생</h3><span class="sub">2~3일</span></div>
+  <p class="goal">3회차의 점을 팔 전체로 바꾸고, 시간축에 정지·재개·집기·놓기 표시를 올린다.</p>
+  <dl class="kv">
+    <dt>만드는 것</dt><dd>기록을 Unreal이 읽기 쉬운 파일로 내보내는 스크립트, 팔 링크 메시 가져오기, 시간축과 정보 패널.</dd>
+    <dt>바꿔 볼 값</dt><dd>자세(회전) 변환. 위치의 y를 뒤집었으면 쿼터니언도 짝이 맞게 바꿔야 한다. 손목이 돌아간 기록 하나로 틀렸을 때의 모습을 먼저 본다.</dd>
+    <dt>끝 기준</dt><dd>정지 이벤트 한 건을 골라, Unreal 화면의 시각·집게 위치와 ROS 기록의 같은 줄이 일치한다.</dd>
+  </dl>
+  <div class="file">unreal/…/ReplayTypes.h (새 파일)</div>
+<pre><code>struct FReplayEvent { double T; FString Type; FString Reason; };   <span class="c">// stop, resume, grasp, release</span>
+
+<span class="c">// 위치에서 y 를 뒤집었다면 회전은 이렇게 짝을 맞춘다</span>
+FQuat RosToUnreal(double qx, double qy, double qz, double qw) { return FQuat(-qx, qy, -qz, qw); }</code></pre>
+</div>
+
+<!-- 9 -->
+<div class="card session">
+  <div class="head"><span class="no">9회차</span><h3>반복 검증, README, 시연 영상</h3><span class="sub">1~2일</span></div>
+  <p class="goal">완료 기준의 숫자를 채우고, 문서만 보고 처음부터 다시 실행할 수 있게 한다.</p>
+  <table>
+    <tr><th>완료 기준</th><th>어떻게 채우나</th></tr>
+    <tr><td>블록 운반 5회, 성공 횟수와 실패 이유</td><td>같은 시작 상태에서 5번 기록. 요약 스크립트가 블록의 마지막 위치로 판정한다.</td></tr>
+    <tr><td>손 가려짐 3회, 정지까지 걸린 시간</td><td>7회차의 측정 스크립트를 세 기록에 돌린다.</td></tr>
+    <tr><td>재개 전에는 멈춰 있고, 재개 때 새 기준점</td><td>대기 구간의 집게 이동 거리(0 mm)와 재개 직후 속도를 기록에서 확인한다.</td></tr>
+    <tr><td>저장한 입력으로 장애를 다시 시험, Unreal에서 확인</td><td>재시험 명령과 Unreal 재생 절차를 README에 적는다.</td></tr>
+    <tr><td>문서와 2분 영상</td><td>새 터미널에서 README만 보고 실행해 본다. 막힌 곳을 고친다.</td></tr>
+  </table>
+</div>
+
+<!-- ───────────── 결정 ───────────── -->
+<h2 id="decisions">내가 결정할 것</h2>
+<p class="lead">고르면 아래 막대에 개수가 올라갑니다. "선택 복사"를 눌러 대화창에 붙여 주시면 그대로 반영하겠습니다. 추천 표시는 제 의견이고, 좌표 매핑·유효 판단·측정 기준 세 가지는 처음부터 직접 정하기로 하신 항목입니다.</p>
+
+<form id="decisions-form">
+
+<div class="group-title">3회차 전에</div>
+
+<fieldset data-id="Unreal 프로젝트 위치">
+  <legend>Unreal 프로젝트를 어디에 둘까</legend>
+  <p class="why">이 저장소는 WSL 안에 있고, Unreal Editor는 Windows나 macOS에서 돕니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d1" value="같은 저장소의 unreal/ 폴더, Windows에 따로 clone" data-rec><b>같은 저장소의 <code>unreal/</code> 폴더 <span class="tag rec">추천</span></b><span>Windows 쪽에 저장소를 한 번 더 받아서 연다. macOS도 같은 방식. 기록 파일은 복사한다.</span></label>
+    <label class="opt"><input type="radio" name="d1" value="별도 저장소"><b>별도 저장소</b><span>ROS 쪽과 이력이 섞이지 않는다. 대신 기록 형식을 바꿀 때 두 곳을 맞춰야 한다.</span></label>
+    <label class="opt"><input type="radio" name="d1" value="WSL 경로를 Unreal에서 직접 열기"><b>WSL 경로를 직접 열기</b><span>복사가 없다. 네트워크 경로라 느리거나 빌드가 안 될 수 있다 (확인하지 않음).</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="Unreal 구현 방식">
+  <legend>Unreal 재생을 무엇으로 만들까</legend>
+  <p class="why">파일 읽기, 좌표 변환, 시간 진행이 들어갑니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d2" value="C++" data-rec><b>C++ <span class="tag rec">추천</span></b><span>이미 익숙한 언어이고, 변환 코드가 글자로 남아 면접에서 열어 보일 수 있다. 첫 빌드가 오래 걸린다.</span></label>
+    <label class="opt"><input type="radio" name="d2" value="Blueprint"><b>Blueprint</b><span>빌드 없이 바로 본다. 파일이 바이너리라 바뀐 내용을 git에서 읽기 어렵다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="Unreal 버전">
+  <legend>Unreal 버전</legend>
+  <p class="why">Windows에 5.2, 5.3, 5.8이 설치돼 있습니다. macOS에도 같은 버전이 있어야 프로젝트가 열립니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d3" value="5.8" data-rec><b>5.8 <span class="tag rec">추천</span></b><span>설치된 것 중 최신 (5.8.4).</span></label>
+    <label class="opt"><input type="radio" name="d3" value="5.3"><b>5.3</b><span>macOS에 이 버전만 있다면.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="좌표 변환 위치">
+  <legend>좌표를 어디서 Unreal 식으로 바꿀까</legend>
+  <p class="why">ROS는 m와 오른손 좌표계, Unreal은 cm와 왼손 좌표계입니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d4" value="기록은 ROS 그대로, Unreal이 읽을 때 변환" data-rec><b>Unreal이 읽을 때 <span class="tag rec">추천</span></b><span>기록은 ROS 값 그대로라 ROS 도구로도 바로 비교된다. 변환이 한 곳에만 있다.</span></label>
+    <label class="opt"><input type="radio" name="d4" value="기록할 때 Unreal 좌표로 저장"><b>기록할 때</b><span>Unreal 코드가 단순해진다. 기록을 ROS 쪽에서 다시 쓸 때 거꾸로 바꿔야 한다.</span></label>
+  </div>
+</fieldset>
+
+<div class="group-title">4회차 전에</div>
+
+<fieldset data-id="Gazebo에서 쓸 팔">
+  <legend>Gazebo에서 어떤 팔을 쓸까</legend>
+  <p class="why">지금의 Panda 모델에는 질량 정보가 없어 손을 봐야 합니다. apt에서 찾은 다른 후보도 있습니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d5" value="Panda 유지 (질량 추가)" data-rec><b>Panda 유지 <span class="tag rec">추천</span></b><span>1~2회차에 익힌 토픽, 좌표계, 스크립트를 그대로 쓴다. 질량과 Gazebo 연결을 직접 넣어야 한다. 이틀 해 보고 판단.</span></label>
+    <label class="opt"><input type="radio" name="d5" value="OpenMANIPULATOR"><b>OpenMANIPULATOR</b><span>실행·MoveIt 설정 패키지가 apt에 있다. 팔이 작고 관절 수가 적다. Gazebo에서 집기가 되는지는 확인하지 않음.</span></label>
+    <label class="opt"><input type="radio" name="d5" value="UR + Robotiq 집게"><b>UR + Robotiq 집게</b><span>UR은 공식 Gazebo 예제 패키지가 apt에 있다. 집게를 붙이는 일은 직접 해야 한다. 산업 현장에서 가장 흔한 팔.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="블록 집는 방식">
+  <legend>블록을 어떻게 "집었다"고 만들까</legend>
+  <p class="why">물리 시뮬레이터에서 손가락 마찰로 물체를 드는 것은 값 맞추기가 까다로운 편입니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d6" value="실제 마찰 접촉 (안 되면 붙이기로 전환)" data-rec><b>실제 마찰 접촉 <span class="tag rec">추천</span></b><span>"접촉과 물체 이동을 확인한다"는 목표에 맞다. 미끄러짐도 실패 사례로 기록할 수 있다. 이틀로 시간을 제한한다.</span></label>
+    <label class="opt"><input type="radio" name="d6" value="닿으면 붙이기"><b>닿으면 붙이기</b><span>집게가 닫히면 블록을 팔에 고정한다. 안정적이다. 접촉 물리는 다루지 않았다고 포트폴리오에 적어야 한다.</span></label>
+  </div>
+</fieldset>
+
+<div class="group-title">5~6회차 전에</div>
+
+<fieldset data-id="손 → 작업대 방향">
+  <legend>화면 속 손의 움직임을 작업대의 어느 방향으로 할까 <span class="tag change">직접 정할 항목</span></legend>
+  <p class="why">웹캠 화면은 거울처럼 뒤집혀 있어서, 손을 오른쪽으로 옮기면 화면에서도 오른쪽으로 갑니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d7" value="로봇 뒤에서 보는 기준 (오른쪽 → −y, 위 → +x)" data-rec><b>로봇 뒤에 서서 보는 기준 <span class="tag rec">추천</span></b><span>손 오른쪽 → 집게도 로봇의 오른쪽(−y). 화면 위 → 앞으로(+x). 지금 구현과 같은 관점.</span></label>
+    <label class="opt"><input type="radio" name="d7" value="로봇과 마주 보는 기준 (오른쪽 → +y, 위 → −x)"><b>로봇과 마주 보는 기준</b><span>손 오른쪽 → 내가 보기에 오른쪽(로봇의 왼쪽, +y). 화면 위 → 나에게서 멀어짐(−x). 시연 영상을 정면에서 찍을 때 자연스럽다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="키 입력 위치">
+  <legend>높이와 재개 키를 어디서 누를까</legend>
+  <p class="why">조종 중에는 웹캠 창이 앞에 떠 있습니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d8" value="웹캠 창에서 키보드 (W/S, Space)" data-rec><b>웹캠 창에서 키보드 <span class="tag rec">추천</span></b><span>창을 바꾸지 않아도 된다. 키도 손 입력과 같은 길(UDP)로 가므로 함께 기록되고 재시험된다.</span></label>
+    <label class="opt"><input type="radio" name="d8" value="별도 터미널"><b>별도 터미널</b><span>추적기 코드를 덜 건드린다. 조종 중 창을 오가야 한다.</span></label>
+    <label class="opt"><input type="radio" name="d8" value="재개는 손동작"><b>재개는 손동작</b><span>키보드 없이 끝까지 간다. 손동작을 잘못 알아보면 원치 않는 재개가 생긴다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="손 입력 유효 판단">
+  <legend>손 입력이 "유효하지 않다"를 무엇으로 판단할까 <span class="tag change">직접 정할 항목</span></legend>
+  <p class="why">이 판단이 곧 정지 조건입니다. 시간 값 자체는 6회차에 실험으로 정합니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d9" value="일정 시간 소식 없음만"><b>일정 시간 소식 없음만</b><span>설명하기 가장 쉽다. 다른 손으로 바뀌어도 모른다.</span></label>
+    <label class="opt"><input type="radio" name="d9" value="소식 없음 + 한 프레임에 너무 멀리 튐" data-rec><b>+ 한 프레임에 너무 멀리 튐 <span class="tag rec">추천</span></b><span>두 검사 모두 이미 코드에 있다. 튐은 지금 "그 이동만 버림"인데, 정지로 바꿀지 함께 정한다.</span></label>
+    <label class="opt"><input type="radio" name="d9" value="소식 없음 + 튐 + 인식 점수 낮음"><b>+ 인식 점수 낮음</b><span>손이 반쯤 가려진 애매한 구간을 잡는다. 기준 점수를 따로 맞춰야 한다.</span></label>
+  </div>
+</fieldset>
+
+<div class="group-title">7~8회차 전에</div>
+
+<fieldset data-id="기록 형식">
+  <legend>무엇으로 기록할까</legend>
+  <p class="why">기록은 재시험과 Unreal 재생, 두 곳에 쓰입니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d10" value="rosbag + 내보내기 스크립트" data-rec><b>rosbag + 내보내기 <span class="tag rec">추천</span></b><span>ROS 표준 기록. 다시 틀어 주는 도구가 이미 설치돼 있다. Unreal용 CSV는 스크립트로 뽑는다.</span></label>
+    <label class="opt"><input type="radio" name="d10" value="지금의 CSV 기록 노드 확장"><b>지금의 CSV 기록 노드 확장</b><span>파일을 바로 열어 볼 수 있다. 다시 틀어 주는 도구를 직접 만들어야 한다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="손 입력 메시지">
+  <legend>손 입력 토픽의 형식</legend>
+  <p class="why">손 위치, 손가락 벌림, 키, 손이 보이는지를 한 메시지에 담아야 합니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d11" value="전용 메시지 패키지" data-rec><b>전용 메시지 <span class="tag rec">추천</span></b><span>기록을 열면 항목 이름이 그대로 보인다. ROS 패키지를 만들고 빌드하는 과정을 한 번 겪는다. 이미지 빌드에 단계가 하나 늘어난다.</span></label>
+    <label class="opt"><input type="radio" name="d11" value="기존 메시지 조합"><b>기존 메시지 조합</b><span>빌드가 없다. 항목의 뜻을 문서로 따로 약속해야 한다.</span></label>
+    <label class="opt"><input type="radio" name="d11" value="JSON 문자열"><b>JSON 문자열</b><span>지금 UDP 내용을 그대로 싣는다. 가장 빠르지만 ROS 도구로 값을 골라 보기 어렵다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="정지 측정 기준">
+  <legend>"팔이 멈췄다"를 무엇으로 잴까 <span class="tag change">직접 정할 항목</span></legend>
+  <p class="why">정지까지 걸린 시간의 끝점입니다. 기준 숫자는 7회차에 기록을 보며 맞춥니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d12" value="모든 관절 속도가 기준 아래로 0.1초 유지" data-rec><b>모든 관절 속도가 기준 아래 <span class="tag rec">추천</span></b><span>시뮬레이터가 직접 주는 값이라 계산이 없다. 관절마다 같은 기준이 맞는지는 따져 봐야 한다.</span></label>
+    <label class="opt"><input type="radio" name="d12" value="집게 끝 속도가 기준 아래"><b>집게 끝 속도가 기준 아래</b><span>"집게가 멈췄다"는 말과 곧바로 맞는다. 위치 기록을 미분해야 해서 잡음에 민감하다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="성공 판정">
+  <legend>작업 성공을 무엇으로 판정할까 <span class="tag change">직접 정할 항목</span></legend>
+  <p class="why">5회 시도의 성공 횟수를 세는 기준입니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d13" value="블록 중심이 구역 안 + 놓은 뒤 1초간 정지" data-rec><b>중심이 구역 안 + 놓은 뒤 1초 정지 <span class="tag rec">추천</span></b><span>던져서 지나가는 중인 블록을 성공으로 세지 않는다.</span></label>
+    <label class="opt"><input type="radio" name="d13" value="블록 전체가 구역 안"><b>블록 전체가 구역 안</b><span>더 엄격하다. 구역을 넉넉히 잡아야 한다.</span></label>
+    <label class="opt"><input type="radio" name="d13" value="블록 중심이 구역 안"><b>중심이 구역 안이기만 하면</b><span>가장 단순하다. 판정 시점을 따로 정해야 한다.</span></label>
+  </div>
+</fieldset>
+
+<fieldset data-id="Unreal 팔 표시">
+  <legend>Unreal에서 팔을 어떻게 그릴까</legend>
+  <p class="why">기록에는 관절 각도와 각 부품의 위치가 모두 들어갈 수 있습니다.</p>
+  <div class="opts">
+    <label class="opt"><input type="radio" name="d14" value="링크별 자세를 기록해 그대로 배치" data-rec><b>부품마다 기록된 자세로 배치 <span class="tag rec">추천</span></b><span>ROS가 계산한 결과를 그대로 쓰므로 어긋날 곳이 좌표 변환 하나뿐이다.</span></label>
+    <label class="opt"><input type="radio" name="d14" value="관절 각도로 Unreal에서 순기구학 계산"><b>관절 각도로 Unreal에서 계산</b><span>기록이 작고, 그래픽스 경험을 보여 주기 좋다. 검증할 계산이 하나 더 생긴다.</span></label>
+    <label class="opt"><input type="radio" name="d14" value="기본 도형"><b>기본 도형(원기둥)</b><span>메시를 가져오는 일이 없다. 화면이 덜 그럴듯하다.</span></label>
+  </div>
+</fieldset>
+
+<div class="summary">
+  <div class="count" id="count">14개 중 0개 선택</div>
+  <button type="button" class="ghost" id="fill">추천으로 채우기</button>
+  <button type="button" class="ghost" id="clear">지우기</button>
+  <button type="button" id="copy">선택 복사</button>
+</div>
+<textarea id="out" readonly></textarea>
+</form>
+
+<!-- ───────────── 모르는 것 ───────────── -->
+<h2 id="unknowns">아직 모르는 것</h2>
+<p class="lead">계획을 쓰면서 확인하지 못한 것들입니다. 각각 어느 회차에서 가장 먼저 확인할지 적었습니다.</p>
+<div class="card">
+  <table>
+    <tr><th>모르는 것</th><th>언제 확인</th><th>틀렸을 때</th></tr>
+    <tr><td>Panda에 질량을 넣으면 Gazebo에서 블록을 안정적으로 드는가</td><td>4회차 첫 이틀</td><td>팔을 바꾸거나 붙이기 방식으로 간다</td></tr>
+    <tr><td>WSL의 화면 출력으로 Gazebo가 쓸 만한 속도로 도는가</td><td>4회차 첫날</td><td>화면 없이 물리만 돌리고 RViz로 본다</td></tr>
+    <tr><td>macOS에 Unreal 5.8이 있는가, 같은 프로젝트가 열리는가</td><td>3회차</td><td>Unreal 작업은 Windows에서만 한다</td></tr>
+    <tr><td>Panda 메시(.dae)를 Unreal이 바로 읽는가</td><td>8회차</td><td>Blender로 형식을 바꿔 가져온다</td></tr>
+    <tr><td>기록을 다시 틀었을 때 팔이 원래와 얼마나 똑같이 움직이는가</td><td>7회차</td><td>"정지 요청이 같은 지점에서 나오는가"까지만 재현 범위로 적는다</td></tr>
+    <tr><td>2회차 y축 두 방향 실험</td><td>지금</td><td>3회차의 y 부호 검증에 쓸 기록이 없다</td></tr>
+  </table>
+</div>
+
+</main>
+
+<script>
+(function () {
+  var form = document.getElementById('decisions-form');
+  var sets = Array.prototype.slice.call(form.querySelectorAll('fieldset'));
+  var out = document.getElementById('out');
+  var KEY = 'handrelay-plan-decisions';
+
+  function chosen(fs) { return fs.querySelector('input:checked'); }
+  function refresh() {
+    var n = sets.filter(chosen).length;
+    document.getElementById('count').textContent = sets.length + '개 중 ' + n + '개 선택';
+    var saved = {};
+    sets.forEach(function (fs) { var c = chosen(fs); if (c) saved[c.name] = c.value; });
+    try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+  }
+  function text() {
+    return 'HandRelay 계획 결정\n' + sets.map(function (fs, i) {
+      var c = chosen(fs);
+      return (i + 1) + '. ' + fs.dataset.id + ': ' + (c ? c.value : '미정');
+    }).join('\n');
+  }
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    Object.keys(saved).forEach(function (name) {
+      var el = form.querySelector('input[name="' + name + '"][value="' + saved[name].replace(/"/g, '\\"') + '"]');
+      if (el) el.checked = true;
+    });
+  } catch (e) {}
+  form.addEventListener('change', refresh);
+  document.getElementById('fill').onclick = function () {
+    sets.forEach(function (fs) { if (!chosen(fs)) fs.querySelector('input[data-rec]').checked = true; });
+    refresh();
+  };
+  document.getElementById('clear').onclick = function () {
+    form.querySelectorAll('input:checked').forEach(function (el) { el.checked = false; });
+    out.style.display = 'none';
+    refresh();
+  };
+  document.getElementById('copy').onclick = function () {
+    var btn = this, t = text();
+    out.value = t; out.style.display = 'block'; out.select();
+    var done = function () { btn.textContent = '복사됨'; setTimeout(function () { btn.textContent = '선택 복사'; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done, function () { document.execCommand('copy'); done(); });
+    else { document.execCommand('copy'); done(); }
+  };
+  refresh();
+})();
+</script>
+</body>
+</html>

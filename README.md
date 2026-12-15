@@ -30,6 +30,8 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 ./scripts/keyboard.sh
 ```
 
+- `./scripts/axis.sh` : 집게를 한 축으로 움직이는 명령을 보낸다. [실습](#실습-집게를-한-축으로-직접-움직이기) 참고.
+- `./scripts/record.sh` : 명령과 관절 상태·집게 위치를 CSV 로 기록한다. [기록](#기록) 참고.
 - `./scripts/home.sh` : 팔을 초기 자세로 되돌린다. 특이점이나 관절 한계에서 멈췄을 때 쓴다.
 - `./scripts/stop.sh` : 컨테이너를 내린다.
 - `sim.sh` 는 실행할 때마다 컨테이너를 새로 만들므로 다시 실행하면 항상 초기 자세에서 시작한다.
@@ -127,36 +129,36 @@ ros2 topic echo /joint_states --once
 
 ## 실습: 집게를 한 축으로 직접 움직이기
 
-키보드 노드 없이 명령을 직접 보낸다. `keyboard.sh` 는 꺼 둔다.
+키보드 노드 없이 명령을 직접 보낸다. `keyboard.sh` 와 `hand.sh` 는 꺼 둔다.
 
-**준비** (셸 안에서)
+```bash
+./scripts/axis.sh z 0.1                    # panda_link0 의 +z 로 0.1 m/s, 2초
+./scripts/axis.sh z -0.1                   # 속도의 부호를 바꾸면 반대 방향
+./scripts/axis.sh x 0.1 --frame panda_link8 --seconds 1
+```
+
+`teleop/axis_move.py` 가 Servo 를 트위스트 입력 모드로 바꾼 뒤 `TwistStamped` 를 50 Hz 로 보내고,
+시간이 지나면 보내기를 멈춘다. 같은 일을 ROS 명령만으로 하려면 셸 안에서 다음을 실행한다.
 
 ```bash
 # Servo 를 트위스트 입력 모드로 전환 (0=관절 조그, 1=트위스트, 2=자세)
 ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 
-# 현재 집게 위치 기록
-ros2 run tf2_ros tf2_echo panda_link0 panda_hand
-```
-
-**명령**: 0.1 m/s 로 2초간 (50 Hz × 100개)
-
-```bash
 ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/TwistStamped \
   "{header: {stamp: now, frame_id: panda_link0}, twist: {linear: {z: 0.1}}}"
 ```
 
 - `stamp: now` 는 필수다. 0.1초보다 오래된 명령은 Servo 가 버린다.
-- `frame_id` 와 `linear` 의 축을 바꿔 가며 실험한다.
+- 속도 단위는 m/s 다 (`command_in_type: speed_units`).
 
-**순서**: 보내기 전에 집게가 어느 방향으로 얼마나 갈지 적어 두고, 보낸 뒤 `tf2_echo` 를 다시 실행해
-`Translation` 의 변화와 비교한다. 실험 사이에는 `./scripts/home.sh` 로 초기 자세로 되돌린다.
+**순서**: 보내기 전에 집게가 어느 방향으로 얼마나 갈지 적어 두고, `record.sh` 로 기록하면서 보낸 뒤
+기록의 위치 변화와 비교한다. 실험 사이에는 `./scripts/home.sh` 로 초기 자세로 되돌린다.
 
-| 실험 | `frame_id` | `linear` | 예측 |
-|---|---|---|---|
-| A | `panda_link0` | `{z: 0.1}` | |
-| B | `panda_link8` | `{z: 0.1}` | |
-| C | `panda_link8` | `{x: 0.1}` | |
+| 실험 | 명령 | 예측 |
+|---|---|---|
+| A | `axis.sh z 0.1` | |
+| B | `axis.sh z 0.1 --frame panda_link8` | |
+| C | `axis.sh x 0.1 --frame panda_link8` | |
 
 <details>
 <summary>초기 자세에서 실측한 결과 (예측한 뒤에 열어 보기)</summary>
@@ -168,6 +170,25 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 - C: (x, y) 가 (+0.147, −0.147) 변화. 손끝 x 축이 바닥 좌표계에서 대각선 방향이기 때문이다.
 
 </details>
+
+## 기록
+
+```bash
+./scripts/record.sh z_plus     # records/z_plus/ 에 기록. 종료는 Ctrl-C
+```
+
+기록 노드(`recorder/recorder.py`)를 먼저 켜고 팔을 움직인 뒤 Ctrl-C 로 끝낸다. 끝낼 때 명령 수와 집게 위치의 변화를 출력한다.
+이름을 생략하면 현재 시각이 폴더 이름이 된다. `records/` 는 git 에 올리지 않는다.
+
+| 파일 | 한 줄 | 열 |
+|---|---|---|
+| `commands.csv` | Servo 가 받은 트위스트 명령 하나 (`/servo_node/delta_twist_cmds`) | `stamp, t, frame_id, vx, vy, vz, wx, wy, wz` |
+| `states.csv` | 관절 상태 하나 (`/joint_states`, 100 Hz) 와 같은 시각의 집게 자세 (TF) | `stamp, t, x, y, z, qx, qy, qz, qw, <관절 이름들>` |
+
+- `stamp` 는 메시지에 찍힌 시각(초, 1970년 기준)이고 `t` 는 기록을 시작한 뒤 흐른 시간(초)이다. 두 파일의 시간 기준이 같아서 명령과 움직임의 시점을 바로 비교할 수 있다.
+- 집게 자세는 `panda_link0` 에서 본 `panda_hand` 다. 위치는 m, 자세는 쿼터니언. 오른손 좌표계이고 x 앞, y 왼쪽, z 위.
+- 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
+- 다른 좌표계를 기록하려면 `./scripts/record.sh 이름 --ros-args -p ee_frame:=panda_link8`
 
 ## 다음 단계
 

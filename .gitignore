@@ -3,6 +3,9 @@ build/
 install/
 log/
 
+# 실험 기록 (scripts/record.sh)
+records/
+
 # Python
 __pycache__/
 *.pyc
