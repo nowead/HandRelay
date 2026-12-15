@@ -4,13 +4,13 @@
 화면은 http://localhost:8800 (console/index.html). 화면의 버튼은 아래 주소로 POST 를 보낸다.
 터미널에서도 같은 일을 할 수 있다: curl -X POST localhost:8800/api/home
 
-  /api/sim/restart   시뮬레이터를 다시 켠다
+  /api/sim/restart   시뮬레이터를 (다시) 켠다         /api/sim/stop     시뮬레이터를 끈다
   /api/hand/start    손 제어와 웹캠을 켠다            /api/hand/stop    둘 다 끈다
   /api/camera/start  웹캠만 켠다                      /api/camera/stop  웹캠만 끈다
   /api/record/start  기록 시작 {"name": "z_plus"}     /api/record/stop  기록 끝
   /api/experiment    처음 자세 -> 기록 -> 한 축 이동 -> 기록 끝
                      {"axis": "y", "speed": 0.05, "seconds": 2, "frame": "panda_link0"}
-  /api/home          처음 자세로                      /api/stop         팔을 움직이는 것을 모두 끈다
+  /api/home          처음 자세로                      /api/stop         팔을 멈추고 기록을 끝낸다
   /api/tracker       손 추적기(Windows)가 상태를 알리고 웹캠을 켤지 묻는다
 GET /api/state 는 지금 상태, /api/events 는 상태의 연속(SSE), /api/log?name=hand 는 로그의 끝부분이다.
 """
@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RECORDS = ROOT / "records"
 HAND_FILE = ROOT / "teleop" / "hand_teleop.py"
 PORT = 8800
+SETTLE = 1.0  # 명령이 끊긴 뒤 이만큼 더 기록해서 팔이 멈추는 모습까지 남긴다 (s)
 
 HOME = dict(zip([f"panda_joint{i}" for i in range(1, 8)], [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]))
 HOME_SECONDS = 3
@@ -56,7 +57,7 @@ class Refused(Exception):
 
 
 class Cancelled(Exception):
-    """'모두 정지' 로 중단됨."""
+    """'팔 멈추기' 로 중단됨."""
 
 
 class Program:
@@ -255,6 +256,11 @@ class Console(Node):
         if self.hand_wanted:
             self.start_hand()  # Servo 가 뜰 때까지 스스로 기다린다
 
+    def stop_sim_task(self):
+        self.hand_off()
+        self.recorder.stop()
+        self.sim.stop()
+
     def experiment_task(self, name, args):
         try:
             self.go_home()
@@ -264,11 +270,11 @@ class Console(Node):
             self.wait(lambda: not self.axis.running, 30, "한 축 이동이 끝나지 않았습니다.")
             if self.axis.state()["status"] == "failed":
                 raise RuntimeError("한 축 이동이 실패했습니다. 로그를 확인하세요.")
-            stop_at = time.monotonic() + 1.0  # 팔이 완전히 멈추는 모습까지 남긴다
-            self.wait(lambda: time.monotonic() > stop_at, 5, "")
         finally:
             self.axis.stop()
-            self.recorder.stop()
+            if self.recorder.running:
+                time.sleep(SETTLE)
+                self.recorder.stop()
 
     def start_recorder(self, name):
         self.record_name = name
@@ -291,6 +297,9 @@ class Console(Node):
 
     def api_sim_restart(self, body):
         self.run_task("시뮬레이터 다시 켜기", self.restart_sim_task)
+
+    def api_sim_stop(self, body):
+        self.run_task("시뮬레이터 끄기", self.stop_sim_task)
 
     def api_hand_start(self, body):
         self.need_idle()
@@ -363,6 +372,9 @@ class Console(Node):
         if self.task:
             self.task_thread.join(timeout=20)
             self.hand_off()  # 중단되기 직전에 작업이 손 제어를 다시 켰을 수 있다
+        if self.recorder.running:
+            time.sleep(SETTLE)
+            self.recorder.stop()
 
     def on_tracker(self, body):
         self.tracker = body
@@ -479,6 +491,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, console.on_tracker(body))
         action = {
             "/api/sim/restart": console.api_sim_restart,
+            "/api/sim/stop": console.api_sim_stop,
             "/api/hand/start": console.api_hand_start,
             "/api/hand/stop": console.api_hand_stop,
             "/api/camera/start": console.api_camera_start,

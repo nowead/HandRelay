@@ -27,6 +27,7 @@
   button:disabled, input:disabled, select:disabled { opacity: .45; cursor: default; }
   input { background: var(--bg); min-width: 0; } #recName { flex: 1; } input[type=number] { width: 70px; padding-right: 4px; }
   .hint { font-size: 13px; color: var(--sub); margin: 4px 0 0; min-height: 20px; }
+  .hint.locked { color: var(--wait); border: 1px solid var(--wait); border-radius: 7px; padding: 7px 11px; font-size: 14px; font-weight: 700; }
   .num { display: flex; gap: 10px; align-items: baseline; font-variant-numeric: tabular-nums; color: var(--sub); }
   .num b { font-size: 20px; color: var(--ink); min-width: 74px; text-align: right; }
   #busy { color: var(--wait); font-size: 14px; } #rec { color: var(--bad); font-size: 14px; }
@@ -42,14 +43,15 @@
 <main>
   <header>
     <h1>HandRelay</h1><span id="rec"></span><span id="busy"></span><span class="sp"></span>
-    <button class="stop" data-post="/api/stop">모두 정지</button>
+    <button class="stop" data-post="/api/stop">팔 멈추기</button>
   </header>
   <div id="alert" role="alert" hidden></div>
 
   <div class="grid">
     <section class="card">
       <h2>프로그램</h2>
-      <div class="row"><i class="dot" id="simDot"></i>시뮬레이터<small id="simText"></small><button data-post="/api/sim/restart" class="idle">다시 켜기</button></div>
+      <div class="row"><i class="dot" id="simDot"></i>시뮬레이터<small id="simText"></small>
+        <button data-post="/api/sim/restart" class="idle" id="simOn">다시 켜기</button><button data-post="/api/sim/stop" class="idle" id="simOff">끄기</button></div>
       <div class="row"><i class="dot" id="handDot"></i>손 제어<small id="handText"></small>
         <button data-post="/api/hand/start" class="idle" id="handOn">켜기</button><button data-post="/api/hand/stop" class="idle" id="handOff">끄기</button></div>
       <div class="row"><i class="dot" id="camDot"></i>웹캠<small id="camText"></small><button id="cam">켜기</button></div>
@@ -107,6 +109,8 @@ function draw(s) {
   dot("simDot", { on: "on", starting: "wait", failed: "bad" }[sim.status] || "");
   text("simText", { on: () => ago(sim.since), starting: () => "켜지는 중", failed: () => "멈춤 (코드 " + sim.code + ")" }[sim.status]?.() || "꺼짐");
 
+  text("simOn", sim.status === "off" ? "켜기" : "다시 켜기"); $("simOff").hidden = sim.status === "off";
+
   dot("handDot", { on: "on", failed: "bad" }[hand.status] || "");
   text("handText", s.hand_changed ? "코드가 바뀜. 하던 일이 끝나면 다시 켬" : hand.status === "on" ? ago(hand.since) : hand.status === "failed" ? "멈춤 (코드 " + hand.code + ")" : "꺼짐");
   $("handOn").hidden = hand.status === "on"; $("handOff").hidden = !s.hand_wanted;
@@ -125,8 +129,9 @@ function draw(s) {
   text("recBtn", s.recording ? "기록 끝" : "기록 시작");
   $("recName").disabled = !!s.recording; $("recBtn").disabled = !idle || !(ready || s.recording);
 
-  const why = !ready ? "시뮬레이터가 준비되면 쓸 수 있습니다." : s.hand_wanted ? "손 제어가 켜져 있어 잠겼습니다. 끄면 쓸 수 있습니다." : s.recording && idle ? "기록을 끝내면 쓸 수 있습니다." : "";
+  const why = sim.status === "off" ? "잠김: 시뮬레이터를 켜면 쓸 수 있습니다." : !ready ? "잠김: 시뮬레이터가 준비되면 쓸 수 있습니다." : s.hand_wanted ? "잠김: 손 제어가 켜져 있습니다. 손 제어를 끄세요." : s.recording && idle ? "잠김: 기록하는 중입니다. 위의 '기록 끝'을 누르세요." : "";
   text("expHint", why || "처음 자세 → 기록 시작 → 이동 → 기록 끝을 한 번에 합니다. 속도의 부호가 방향입니다.");
+  $("expHint").classList.toggle("locked", !!why);
   $("expBtn").disabled = !!why || !idle;
   document.querySelectorAll(".idle").forEach(b => b.disabled = !idle || (b.classList.contains("ready") && !ready));
 
