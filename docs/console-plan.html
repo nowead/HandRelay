@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HandRelay 콘솔 개발 계획</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d2126; --sub: #5b6470; --line: #dcd9d0;
+    --accent: #0f6b8c; --accent-soft: #e2f0f5;
+    --have: #6b7480; --have-soft: #eceef0;
+    --change: #a35a00; --change-soft: #fbeed9;
+    --new: #0f6b8c; --new-soft: #e2f0f5;
+    --ok: #2c7a4b; --warn: #b3261e; --warn-soft: #fbe9e7;
+    --code-bg: #f0eee8; --add: #dff3e4; --del: #fbe3e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --panel: #1f2227; --ink: #e6e8eb; --sub: #a0a8b3; --line: #343941;
+      --accent: #5cc0e0; --accent-soft: #17323c;
+      --have: #a0a8b3; --have-soft: #2a2e35;
+      --change: #f0b561; --change-soft: #3a2c14;
+      --new: #5cc0e0; --new-soft: #17323c;
+      --ok: #6fcf97; --warn: #ff8a80; --warn-soft: #3b1d1a;
+      --code-bg: #262a31; --add: #1c3a27; --del: #47211e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.65 "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+    word-break: keep-all;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
+  header.top { max-width: 1040px; margin: 0 auto; padding: 48px 24px 8px; }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; margin: 64px 0 6px; letter-spacing: -0.01em; }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  h4 { font-size: 14px; margin: 18px 0 6px; color: var(--sub); font-weight: 600; }
+  p { margin: 8px 0; }
+  .lead { color: var(--sub); max-width: 70ch; }
+  .sub { color: var(--sub); font-size: 14px; }
+  a { color: var(--accent); }
+  nav.toc { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav.toc div { max-width: 1040px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+  nav.toc a { text-decoration: none; color: var(--sub); }
+  nav.toc a:hover { color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; margin: 14px 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  ul { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  code { font: 13px/1.5 "JetBrains Mono", "D2Coding", Consolas, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: 8px 0; }
+  pre code { background: none; padding: 0; display: block; white-space: pre; }
+  pre .a { background: var(--add); display: inline-block; width: 100%; }
+  pre .d { background: var(--del); display: inline-block; width: 100%; }
+  pre .c { color: var(--sub); }
+  .file { font-size: 12.5px; color: var(--sub); margin: 12px 0 -4px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; vertical-align: 2px; margin-left: 6px; white-space: nowrap; }
+  .tag.have { background: var(--have-soft); color: var(--have); }
+  .tag.change { background: var(--change-soft); color: var(--change); }
+  .tag.new { background: var(--new-soft); color: var(--new); }
+  .tag.risk { background: var(--warn-soft); color: var(--warn); }
+  .tag.rec { background: var(--accent); color: var(--panel); }
+
+  /* 진행 상황 */
+  .progress { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; margin: 18px 0 6px; }
+  .progress div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 10px; background: var(--panel); font-size: 12.5px; line-height: 1.4; }
+  .progress b { display: block; font-size: 13px; }
+  .progress .done { border-color: var(--ok); }
+  .progress .done b { color: var(--ok); }
+  .progress .now { border-color: var(--change); }
+  .progress .now b { color: var(--change); }
+  @media (max-width: 800px) { .progress { grid-template-columns: repeat(3, 1fr); } }
+
+  /* 사용자 순서 */
+  .lane { margin: 14px 0; }
+  .lane > .name { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+  .step { position: relative; flex: 1 1 120px; max-width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 1.45; }
+  .step:not(:last-child)::after { content: "→"; position: absolute; right: -18px; top: 50%; transform: translateY(-50%); color: var(--sub); }
+  .step b { display: block; font-size: 12px; color: var(--sub); font-weight: 600; }
+  .step.auto { border-color: var(--warn); background: var(--warn-soft); }
+  .step.key { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* 그림 */
+  figure { margin: 14px 0; }
+  figcaption { font-size: 13px; color: var(--sub); margin-top: 6px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  svg text { font-family: inherit; fill: var(--ink); }
+  .d-lane { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+  .d-lane-label { font-size: 12px; fill: var(--sub); font-weight: 600; }
+  .d-box { fill: var(--panel); stroke: var(--have); stroke-width: 1.5; }
+  .d-box.new { fill: var(--new-soft); stroke: var(--new); }
+  .d-box.change { fill: var(--change-soft); stroke: var(--change); }
+  .d-title { font-size: 13px; font-weight: 600; }
+  .d-sub { font-size: 11px; fill: var(--sub); }
+  .d-arrow { fill: none; stroke: var(--ink); stroke-width: 1.4; marker-end: url(#arr); }
+  .d-arrow.tap { stroke: var(--sub); stroke-dasharray: 3 3; marker-end: url(#arr-sub); }
+  .d-arrow.loop { stroke: var(--accent); marker-end: url(#arr-acc); }
+  .d-label { font-size: 11px; fill: var(--sub); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--sub); margin-top: 8px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1.5px solid var(--have); background: var(--panel); }
+  .legend i.change { border-color: var(--change); background: var(--change-soft); }
+  .legend i.new { border-color: var(--new); background: var(--new-soft); }
+
+  /* 목업 */
+  .mock { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .mock .bar { font-size: 12px; color: var(--sub); padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .mock .body { background: #14161a; }
+  .term { background: #14161a; color: #d6dae0; font: 12.5px/1.6 "JetBrains Mono", "D2Coding", Consolas, monospace; padding: 14px 16px; white-space: pre; overflow-x: auto; }
+  .term .g { color: #6fcf97; } .term .r { color: #ff8a80; } .term .m { color: #8b95a3; } .term .y { color: #f0c674; }
+
+  /* 회차 */
+  .session { border-left: 4px solid var(--accent); }
+  .session .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .session .no { font-weight: 700; color: var(--accent); white-space: nowrap; }
+  .session .goal { font-size: 15px; margin: 6px 0 2px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 14px; font-size: 14.5px; margin-top: 10px; }
+  .kv dt { color: var(--sub); font-weight: 600; }
+  .kv dd { margin: 0; }
+  @media (max-width: 640px) { .kv { grid-template-columns: 1fr; } }
+
+  /* 결정 */
+  fieldset { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 16px 18px; margin: 12px 0; }
+  legend { font-weight: 700; padding: 0 6px; font-size: 16px; }
+  fieldset .why { font-size: 14px; color: var(--sub); margin: 0 0 10px; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+  .opt { display: block; border: 1.5px solid var(--line); border-radius: 8px; padding: 10px 12px 10px 36px; position: relative; cursor: pointer; font-size: 14px; line-height: 1.5; }
+  .opt input { position: absolute; left: 12px; top: 13px; accent-color: var(--accent); }
+  .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .opt b { display: block; font-size: 14.5px; }
+  .opt span { color: var(--sub); }
+  .group-title { margin: 28px 0 0; font-size: 15px; font-weight: 700; color: var(--accent); }
+  .summary { position: sticky; bottom: 12px; background: var(--panel); border: 1.5px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin-top: 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+  .summary .count { font-size: 14px; flex: 1 1 200px; }
+  button { font: inherit; font-size: 14px; border: 1.5px solid var(--accent); background: var(--accent); color: var(--panel); border-radius: 7px; padding: 6px 14px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); }
+  textarea#out { width: 100%; min-height: 150px; margin-top: 10px; font: 13px/1.5 Consolas, monospace; background: var(--code-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: none; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--sub); font-weight: 600; }
+
+  .con { padding: 14px 16px; font-size: 14px; }
+  .con h5 { margin: 14px 0 6px; font-size: 12.5px; color: var(--sub); }
+  .con section > h5:first-child { margin-top: 4px; }
+  .con-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .con-top .sp { flex: 1; }
+  .con-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  @media (max-width: 720px) { .con-grid { grid-template-columns: 1fr; gap: 4px; } }
+  .con .row { display: flex; align-items: center; gap: 9px; padding: 5px 0; flex-wrap: wrap; }
+  .con .row em { font-style: normal; color: var(--sub); font-size: 13px; flex: 1; text-align: right; }
+  .con .row.off { opacity: .45; }
+  .con .hint { font-size: 13px; color: var(--sub); margin: 2px 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .dot.on { background: var(--ok); } .dot.bad { background: var(--warn); }
+  .btn { border: 1px solid var(--line); border-radius: 6px; padding: 3px 11px; font-size: 13px; white-space: nowrap; }
+  .btn.main { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  .btn.danger { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+  .pill.rec { color: var(--warn); font-size: 13px; }
+  .inp { border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; background: var(--bg); flex: 1; }
+  .inp.s { flex: 0 1 auto; }
+  .num { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  .num b { font-size: 18px; } .num span { color: var(--sub); font-size: 13px; }
+  .con-log { background: #14161a; color: #d6dae0; border-radius: 8px; padding: 10px 14px; margin-top: 12px; font: 12.5px/1.65 "JetBrains Mono", "D2Coding", Consolas, monospace; overflow-x: auto; }
+  .con-log .m { color: #8b95a3; } .con-log .r { color: #ff8a80; }
+  .alert { background: var(--warn-soft); border: 1px solid var(--warn); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+  .card { overflow-x: auto; }
+  .session .head h3 { margin: 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>HandRelay 콘솔 개발 계획</h1>
+  <p class="lead">터미널 여러 개에서 스크립트를 껐다 켜는 대신, 명령 한 번으로 준비하고 나머지는 브라우저 화면의 버튼으로 하게 만드는 계획입니다. 2026-12-15에 저장소를 읽고, 임시 컨테이너에서 직접 돌려 본 결과를 바탕으로 썼습니다. 아직 만들지는 않았습니다.</p>
+</header>
+<nav class="toc"><div>
+  <a href="#why">무엇이 바뀌나</a><a href="#journey">사용 순서</a><a href="#dataflow">데이터 흐름</a><a href="#screens">만들 화면</a><a href="#steps">단계별 계획</a><a href="#decisions">결정할 것</a><a href="#unknowns">확인한 것과 모르는 것</a>
+</div></nav>
+<main>
+
+<h2 id="why">무엇이 바뀌나</h2>
+<p class="lead">프로그램마다 터미널을 하나씩 차지하는 것이 불편의 원인입니다. 프로그램들을 대신 켜고 끄고 지켜보는 관리자를 컨테이너 안에 하나 두고, 그 관리자를 브라우저에서 조작합니다. 이 관리자와 화면을 합쳐 "콘솔"이라고 부르겠습니다.</p>
+<div class="card"><table>
+  <tr><th>하는 일</th><th>지금</th><th>콘솔이 생기면</th></tr>
+  <tr><td>손으로 조종하며 기록</td><td>터미널 4개: <code>sim.sh</code>, <code>hand.sh</code>, <code>tracker.sh</code>, <code>record.sh</code></td><td><code>./scripts/up.sh</code> 한 번, 그다음은 버튼</td></tr>
+  <tr><td>처음 자세로 되돌리기</td><td>터미널을 하나 더 열어 <code>home.sh</code></td><td>버튼 하나</td></tr>
+  <tr><td>제어 코드를 고친 뒤</td><td>해당 터미널을 찾아 Ctrl-C, 다시 실행</td><td>저장하면 그 프로그램만 다시 켜짐</td></tr>
+  <tr><td>한 축 실험 한 번</td><td><code>home</code> → <code>record</code> 켜기 → <code>axis</code> → <code>record</code> 끄기</td><td>"실험 실행" 버튼 하나</td></tr>
+  <tr><td>무엇이 죽었는지 알기</td><td>터미널을 하나씩 살펴본다</td><td>화면에 빨간 표시와 마지막 로그</td></tr>
+</table></div>
+<div class="grid2">
+  <div class="card"><h3>그대로 두는 것</h3><ul>
+    <li>MoveIt Servo 데모, RViz 창, 공식 Docker 이미지</li>
+    <li><code>hand_teleop.py</code>, <code>axis_move.py</code>, <code>recorder.py</code>의 동작</li>
+    <li>손 위치를 보내는 길 (UDP 5005)</li></ul></div>
+  <div class="card"><h3>이번에 만들지 않는 것</h3><ul>
+    <li>Gazebo 연결, 재시험, Unreal 내보내기. 해당 회차에 버튼을 하나씩 더한다</li>
+    <li>로그인, 다른 컴퓨터에서 접속. 이 컴퓨터에서만 열린다</li>
+    <li>화면에서 아무 명령이나 실행하기. 정해 둔 동작만 된다</li></ul></div>
+</div>
+
+<h2 id="journey">사용자가 거치는 순서</h2>
+<p class="lead">파란 칸은 직접 누르거나 입력하는 순간이고, 빨간 칸은 콘솔이 알아서 처리하는 순간입니다.</p>
+<div class="card">
+  <div class="lane"><div class="name">① 하루를 시작할 때</div><div class="steps">
+    <div class="step key"><b>터미널, 한 번</b><code>./scripts/up.sh</code></div>
+    <div class="step auto"><b>자동</b>컨테이너, 시뮬레이터, 대기 상태의 손 추적기를 켠다</div>
+    <div class="step"><b>브라우저</b>콘솔이 열린다. 시뮬레이터가 "켜짐"이 되면 준비 끝</div></div></div>
+  <div class="lane"><div class="name">② 손으로 조종하고 기록할 때</div><div class="steps">
+    <div class="step key"><b>손 조종 켜기</b>웹캠과 제어 노드가 함께 켜진다</div>
+    <div class="step key"><b>기록 시작</b>이름을 적고 누른다</div>
+    <div class="step"><b>조종</b>RViz 창을 보며 손을 움직인다</div>
+    <div class="step key"><b>기록 끝</b>집게가 얼마나 움직였는지 바로 나온다</div></div></div>
+  <div class="lane"><div class="name">③ 한 축 실험을 할 때</div><div class="steps">
+    <div class="step key"><b>고르기</b>축, 속도, 시간을 정하고 "실험 실행"</div>
+    <div class="step auto"><b>자동</b>처음 자세 → 기록 시작 → 이동 → 기록 끝</div>
+    <div class="step"><b>결과</b>기록 목록 맨 위에 변화량이 나온다</div></div></div>
+  <div class="lane"><div class="name">④ 코드를 고칠 때</div><div class="steps">
+    <div class="step key"><b>저장</b><code>hand_teleop.py</code>를 고치고 저장</div>
+    <div class="step auto"><b>자동</b>그 프로그램만 다시 켠다. 기록 중이면 끝날 때까지 미룬다</div>
+    <div class="step"><b>실패하면</b>빨간 표시와 오류 줄이 화면에 나온다</div></div></div>
+</div>
+
+<h2 id="dataflow">데이터가 처리되는 흐름</h2>
+<p class="lead">왼쪽이 새로 생기는 관리 길이고, 오른쪽이 이미 있는 조종 길입니다. 콘솔은 조종 명령이 지나가는 길에 끼어들지 않으므로 조종이 느려질 이유가 없습니다.</p>
+<figure class="card">
+<svg viewBox="0 0 1000 540" role="img" aria-label="콘솔의 데이터 흐름">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink)"/></marker>
+    <marker id="arr-sub" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--sub)"/></marker>
+    <marker id="arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+  </defs>
+  <rect class="d-lane" x="6" y="12" width="988" height="108" rx="8"/><text class="d-lane-label" x="18" y="32">Windows</text>
+  <rect class="d-lane" x="6" y="166" width="988" height="276" rx="8"/><text class="d-lane-label" x="300" y="186">WSL 컨테이너 (ROS 2)</text>
+  <rect class="d-lane" x="6" y="456" width="988" height="76" rx="8"/><text class="d-lane-label" x="18" y="476">파일</text>
+
+  <rect class="d-box new" x="40" y="46" width="230" height="52" rx="6"/><text class="d-title" x="155" y="68" text-anchor="middle">브라우저 콘솔 화면</text><text class="d-sub" x="155" y="86" text-anchor="middle">localhost:8800</text>
+  <rect class="d-box change" x="380" y="46" width="210" height="52" rx="6"/><text class="d-title" x="485" y="68" text-anchor="middle">손 추적기</text><text class="d-sub" x="485" y="86" text-anchor="middle">대기하다가 시키면 웹캠을 연다</text>
+  <rect class="d-box" x="650" y="46" width="90" height="52" rx="6"/><text class="d-title" x="695" y="77" text-anchor="middle">웹캠</text>
+  <rect class="d-box" x="820" y="46" width="150" height="52" rx="6"/><text class="d-title" x="895" y="77" text-anchor="middle">RViz 창</text>
+  <path class="d-arrow" d="M650,72 H592"/>
+
+  <rect class="d-box new" x="40" y="200" width="230" height="206" rx="6"/><text class="d-title" x="155" y="278" text-anchor="middle">콘솔 서버</text><text class="d-sub" x="155" y="298" text-anchor="middle">console/server.py</text><text class="d-sub" x="155" y="318" text-anchor="middle">켜기 · 끄기 · 상태 · 로그</text>
+  <rect class="d-box" x="380" y="200" width="210" height="52" rx="6"/><text class="d-title" x="485" y="222" text-anchor="middle">손 제어 노드</text><text class="d-sub" x="485" y="240" text-anchor="middle">hand_teleop.py</text>
+  <rect class="d-box" x="380" y="272" width="210" height="52" rx="6"/><text class="d-title" x="485" y="294" text-anchor="middle">한 축 이동</text><text class="d-sub" x="485" y="312" text-anchor="middle">axis_move.py</text>
+  <rect class="d-box" x="380" y="344" width="210" height="52" rx="6"/><text class="d-title" x="485" y="366" text-anchor="middle">기록 노드</text><text class="d-sub" x="485" y="384" text-anchor="middle">recorder.py</text>
+  <rect class="d-box" x="720" y="200" width="250" height="124" rx="6"/><text class="d-title" x="845" y="254" text-anchor="middle">시뮬레이터 묶음</text><text class="d-sub" x="845" y="274" text-anchor="middle">MoveIt Servo · 팔 제어기 · RViz</text>
+
+  <path class="d-arrow loop" d="M100,98 V198"/><text class="d-label" x="92" y="146" text-anchor="end">버튼</text>
+  <path class="d-arrow loop" d="M170,200 V100"/><text class="d-label" x="178" y="136">상태 · 로그</text>
+  <path class="d-arrow tap" d="M420,98 V152 H240 V198" style="marker-start:url(#arr-sub)"/><text class="d-label" x="330" y="146" text-anchor="middle">웹캠 켜기 · 손 보임</text>
+  <path class="d-arrow" d="M520,98 V198"/><text class="d-label" x="528" y="146">손 위치 (UDP 5005)</text>
+  <path class="d-arrow" d="M895,200 V100"/><text class="d-label" x="903" y="146">화면</text>
+  <path class="d-arrow loop" d="M270,226 H378"/><path class="d-arrow loop" d="M270,298 H378"/><path class="d-arrow loop" d="M270,370 H378"/>
+  <text class="d-label" x="324" y="218" text-anchor="middle">켜고 끔</text><text class="d-label" x="324" y="290" text-anchor="middle">켜고 끔</text><text class="d-label" x="324" y="362" text-anchor="middle">켜고 끔</text>
+  <path class="d-arrow" d="M590,226 H718"/><text class="d-label" x="654" y="218" text-anchor="middle">집게 속도</text>
+  <path class="d-arrow" d="M590,298 H718"/><text class="d-label" x="654" y="290" text-anchor="middle">집게 속도</text>
+  <path class="d-arrow" d="M800,324 V370 H592"/><text class="d-label" x="695" y="362" text-anchor="middle">관절 · 집게 위치</text>
+  <path class="d-arrow tap" d="M910,324 V426 H200 V408"/><text class="d-label" x="760" y="420" text-anchor="middle">관절 · 집게 위치 · Servo 상태 (시뮬레이터도 콘솔이 켜고 끔)</text>
+  <rect class="d-box" x="380" y="472" width="210" height="46" rx="6"/><text class="d-title" x="485" y="500" text-anchor="middle">records/이름/*.csv</text>
+  <path class="d-arrow" d="M485,396 V470"/>
+  <path class="d-arrow tap" d="M380,495 H100 V408"/><text class="d-label" x="240" y="488" text-anchor="middle">기록 목록과 변화량</text>
+</svg>
+<div class="legend"><span><i></i>이미 있고 그대로 씀</span><span><i class="change"></i>이미 있고 고침</span><span><i class="new"></i>새로 만듦</span></div>
+</figure>
+<div class="grid2">
+  <div class="card"><h3>조종하는 쪽은 한 번에 하나</h3><p>손 제어와 한 축 이동은 같은 토픽으로 명령을 보냅니다. 지금은 둘을 함께 켜도 막는 것이 없습니다. 콘솔은 하나가 켜져 있으면 다른 버튼을 잠급니다.</p></div>
+  <div class="card"><h3>관리자를 컨테이너 안에 두는 이유</h3><p>밖에서 <code>docker exec</code>로 켠 프로그램은 밖의 명령을 꺼도 안에서 계속 돌 수 있습니다. 시험에서 실제로 남았습니다. 안에서 켜고 끄면 끝까지 정리됩니다.</p></div>
+</div>
+
+<h2 id="screens">실제로 만들어질 화면</h2>
+<p class="lead">숫자와 기록 이름은 모두 예시입니다.</p>
+<h3>1. 터미널: 하루에 한 번</h3>
+<div class="mock"><div class="bar"><span>터미널</span><span>새로 · 1단계 (손 추적기는 3단계부터)</span></div><div class="term">$ ./scripts/up.sh
+컨테이너      <span class="g">켜짐</span>
+시뮬레이터    <span class="g">켜짐</span>
+손 추적기     <span class="y">대기</span> <span class="m">(웹캠은 꺼져 있음)</span>
+
+콘솔: http://localhost:8800   <span class="m">끄려면 ./scripts/down.sh</span>
+$ <span class="m">_  터미널은 바로 다시 쓸 수 있다</span></div></div>
+
+<h3 style="margin-top:28px">2. 콘솔: 손으로 조종하며 기록하는 중</h3>
+<div class="mock"><div class="bar"><span>localhost:8800</span><span>새로 · 2~4단계</span></div>
+<div class="con">
+  <div class="con-top"><b>HandRelay</b><span class="pill rec">● 기록 중 hand_test1 · 00:14</span><span class="sp"></span><span class="btn danger">모두 정지</span></div>
+  <div class="con-grid">
+    <section><h5>프로그램</h5>
+      <div class="row"><i class="dot on"></i><span>시뮬레이터</span><em>3분 12초</em><span class="btn">다시 켜기</span></div>
+      <div class="row"><i class="dot on"></i><span>손 제어</span><em>48초</em><span class="btn">끄기</span></div>
+      <div class="row"><i class="dot on"></i><span>웹캠</span><em>손 보임 · 29 fps</em><span class="btn">끄기</span></div>
+      <h5>로봇</h5>
+      <div class="num"><span>집게 x</span><b>0.412</b><span>y</span><b>−0.063</b><span>z</span><b>0.548</b><span>m</span></div>
+      <div class="row"><i class="dot on"></i><span>Servo 정상</span><em></em><span class="btn">처음 자세로</span></div>
+    </section>
+    <section><h5>기록</h5>
+      <div class="row"><span class="inp">hand_test1</span><span class="btn main">기록 끝</span></div>
+      <h5>한 축 실험</h5>
+      <div class="row off"><span class="inp s">y ▾</span><span class="inp s">0.05 m/s</span><span class="inp s">2 초</span><span class="btn">실험 실행</span></div>
+      <p class="hint">손 제어가 켜져 있어 잠겼습니다. 끄면 쓸 수 있습니다.</p>
+    </section>
+  </div>
+  <div class="con-log"><span class="m">로그</span>  <b>[손 제어]</b>  시뮬레이터  기록<br>18:02:11  손 위치를 기다리는 중<br>18:02:14  손 추적 시작</div>
+</div></div>
+
+<h3 style="margin-top:28px">3. 콘솔: 코드를 고쳤는데 오류가 났을 때</h3>
+<div class="mock"><div class="bar"><span>localhost:8800</span><span>새로 · 2·4단계</span></div>
+<div class="con">
+  <div class="alert"><b>손 제어가 멈췄습니다.</b> 저장한 코드로 다시 켜다가 실패했습니다. 명령이 끊겨 팔은 서 있습니다. 코드를 고쳐 저장하면 다시 켭니다.</div>
+  <div class="row"><i class="dot bad"></i><span>손 제어</span><em>18:05:40에 종료 (코드 1)</em><span class="btn">다시 켜기</span></div>
+  <div class="con-log"><b>[손 제어]</b><br>File "/workspace/teleop/hand_teleop.py", line 121<br><span class="r">NameError: name 'HEIGHT_STEP' is not defined</span></div>
+</div></div>
+
+<h3 style="margin-top:28px">4. 콘솔: 기록 목록</h3>
+<div class="mock"><div class="bar"><span>localhost:8800 아래쪽</span><span>새로 · 4단계</span></div>
+<div class="con"><table>
+  <tr><th>이름</th><th>시각</th><th>길이</th><th>명령</th><th>집게 변화 x, y, z (m)</th></tr>
+  <tr><td>hand_test1</td><td>18:02</td><td>31.0초</td><td>1,204개</td><td>+0.105, −0.063, −0.042</td></tr>
+  <tr><td>z_minus</td><td>17:51</td><td>5.2초</td><td>100개</td><td>0.000, 0.000, −0.104</td></tr>
+  <tr><td>z_plus</td><td>17:50</td><td>5.2초</td><td>100개</td><td>0.000, 0.000, +0.104</td></tr>
+</table></div></div>
+
+<h2 id="steps">단계별 계획</h2>
+<p class="lead">한 단계가 끝날 때마다 바로 쓸 수 있게 나눴습니다. 코드 작성과 자동 확인은 제가 단계마다 5~10분쯤 걸릴 것으로 봅니다. 웹캠 앞에서 직접 해 보는 확인은 여기에 들어 있지 않습니다.</p>
+
+<div class="card session"><div class="head"><span class="no">1단계</span><h3>명령 한 번으로 켜고 끄기</h3></div>
+  <p class="goal">컨테이너가 "대기만 하는 상자"에서 "프로그램을 관리하는 상자"로 바뀝니다.</p>
+  <div class="file">compose.yaml</div>
+<pre><code><span class="a">+     - "127.0.0.1:8800:8800"      # 콘솔. 이 컴퓨터에서만 열린다</span>
+<span class="d">-   command: sleep infinity</span>
+<span class="a">+   command: python3 /workspace/console/server.py</span></code></pre>
+  <div class="file">console/server.py (새 파일): 관리할 프로그램 목록과 켜기·끄기</div>
+<pre><code>PROGRAMS = {
+    "sim":  ["ros2", "launch", "moveit_servo", "demo_ros_api.launch.py"],
+    "hand": ["python3", "/workspace/teleop/hand_teleop.py"],
+}
+
+def start(name):
+    log = open(f"/tmp/{name}.log", "w")
+    running[name] = subprocess.Popen(PROGRAMS[name], stdout=log, stderr=log,
+                                     start_new_session=True)   <span class="c"># 자식까지 한 묶음으로</span>
+
+def stop(name):
+    os.killpg(running[name].pid, signal.SIGINT)                <span class="c"># 묶음 전체에 Ctrl-C</span>
+    running[name].wait(timeout=20)</code></pre>
+  <dl class="kv"><dt>끝 기준</dt><dd><code>up.sh</code> 뒤에 RViz가 뜬다. 시뮬레이터를 세 번 껐다 켜도 남은 프로세스가 0개다. <code>down.sh</code>로 전부 꺼진다.</dd></dl></div>
+
+<div class="card session"><div class="head"><span class="no">2단계</span><h3>콘솔 화면</h3></div>
+  <p class="goal">상태, 로그, 켜고 끄는 버튼, 기록 시작·끝 버튼을 한 페이지에 모읍니다. 설치하는 것 없이 파이썬 기본 기능과 HTML 파일 하나로 만듭니다.</p>
+  <div class="file">console/server.py: 정해 둔 동작만 받는다</div>
+<pre><code>ACTIONS = {
+    "/api/sim/restart": restart_sim,
+    "/api/hand/start":  start_hand,     <span class="c"># 한 축 이동 중이면 거절한다</span>
+    "/api/stop":        stop_motion,    <span class="c"># 손 제어와 한 축 이동을 끈다</span>
+    "/api/home":        go_home,
+}</code></pre>
+  <div class="file">console/index.html (새 파일): 서버가 보내 주는 상태를 그대로 그린다</div>
+<pre><code>new EventSource("/api/events").onmessage = e =&gt; draw(JSON.parse(e.data));
+homeButton.onclick = () =&gt; fetch("/api/home", { method: "POST" });</code></pre>
+  <dl class="kv"><dt>끝 기준</dt><dd>화면의 집게 위치가 <code>tf2_echo</code> 값과 같다. 손 제어를 일부러 죽이면 2초 안에 빨간 표시와 로그가 나온다. 손 제어 중에는 한 축 이동이 거절된다.</dd>
+  <dt>덤</dt><dd>버튼과 같은 주소를 터미널에서 <code>curl</code>로도 부를 수 있어, 자동 확인을 만들기 쉬워진다.</dd></dl></div>
+
+<div class="card session"><div class="head"><span class="no">3단계</span><h3>웹캠도 버튼으로</h3><span class="tag risk">직접 확인 필요</span></div>
+  <p class="goal">손 추적기는 Windows 프로그램이라 컨테이너가 직접 켤 수 없습니다. <code>up.sh</code>가 미리 켜 두고, 추적기가 콘솔에 "웹캠을 켤까요?"를 계속 물어보게 합니다. 대기 중에는 웹캠을 열지 않습니다.</p>
+  <div class="file">tracker/hand_tracker.py</div>
+<pre><code><span class="d">- cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)</span>
+<span class="a">+ while True:</span>
+<span class="a">+     if ask_console(hand=False, fps=0)["camera"]:    # 0.5초마다 묻는다</span>
+<span class="a">+         track(args)      # 지금의 추적 반복문. 끄라고 하면 웹캠을 닫고 돌아온다</span>
+<span class="a">+     time.sleep(0.5)</span></code></pre>
+  <dl class="kv"><dt>끝 기준</dt><dd>버튼으로 웹캠을 세 번 켜고 끈다. 끈 동안 웹캠 불이 꺼져 있다. 영상 창에서 <code>q</code>를 눌러도 콘솔 표시가 맞다.</dd></dl></div>
+
+<div class="card session"><div class="head"><span class="no">4단계</span><h3>실험 버튼, 기록 목록, 저장하면 다시 켜기</h3></div>
+  <p class="goal">반복하는 순서를 버튼 하나로 묶고, README와 옛 스크립트를 정리합니다.</p>
+  <div class="file">console/server.py: 한 축 실험</div>
+<pre><code>def run_experiment(name, axis, speed, seconds):
+    go_home()
+    start_recording(name)
+    run_axis(axis, speed, seconds)
+    time.sleep(1.0)          <span class="c"># 팔이 완전히 멈추는 모습까지 남긴다</span>
+    stop_recording()</code></pre>
+  <div class="file">console/server.py: 파일이 바뀌었는지 1초마다 본다</div>
+<pre><code>if os.path.getmtime(HAND_FILE) != seen and not recording:
+    restart("hand")</code></pre>
+  <dl class="kv"><dt>끝 기준</dt><dd>2회차에 남은 y축 두 방향 실험을 터미널 없이 콘솔에서 끝낸다. 기록이 <code>records/</code>에 남고, 목록의 변화량이 CSV와 같다.</dd></dl></div>
+
+<h4>뒤 회차에서 이렇게 이어집니다</h4>
+<div class="card"><table>
+  <tr><th>회차</th><th>콘솔에 더할 것</th></tr>
+  <tr><td>4회차</td><td>프로그램 목록의 <code>sim</code>을 Gazebo용으로 바꾼다. 블록을 처음 자리로 돌리는 버튼</td></tr>
+  <tr><td>5~6회차</td><td>감도 입력칸. 대기·조종 상태와 정지 이유 표시</td></tr>
+  <tr><td>7회차</td><td>기록 목록에 "재시험" 버튼</td></tr>
+  <tr><td>8~9회차</td><td>"Unreal용으로 내보내기" 버튼, 검증 요약 표</td></tr>
+</table></div>
+
+<h2 id="decisions">내가 결정할 것</h2>
+<p class="lead">고른 뒤 "선택 복사"를 눌러 대화창에 붙여 주시면 그대로 만들겠습니다. 추천은 제 의견입니다.</p>
+<form id="decisions-form">
+<fieldset data-id="조작 방법"><legend>조작 방법</legend><p class="why">이 계획의 나머지가 이 선택에 달려 있습니다.</p><div class="opts"><label class="opt"><input type="radio" name="c0" value="브라우저 화면" data-rec><b>브라우저 화면<span class="tag rec" style="color:var(--panel)">추천</span></b><span>상태, 버튼, 기록이 한곳에 있다. 뒤 회차의 기능도 버튼으로 붙는다. 새 파일 두 개를 관리하게 된다.</span></label><label class="opt"><input type="radio" name="c0" value="터미널 한 창을 나눠 쓰기 (tmux)"><b>터미널 한 창을 나눠 쓰기 (tmux)</b><span>이미 설치돼 있고 가장 빨리 된다. 명령 한 번으로 모두 켜지지만, 끄고 켜기는 여전히 칸을 옮겨 다니며 한다.</span></label><label class="opt"><input type="radio" name="c0" value="명령어만 정리"><b>명령어만 정리</b><span>화면 없이 up, down, restart 명령만 만든다. 상태를 한눈에 볼 곳이 없다.</span></label></div></fieldset>
+<fieldset data-id="손 추적기"><legend>손 추적기</legend><p class="why">웹캠은 Windows에서만 잡힙니다.</p><div class="opts"><label class="opt"><input type="radio" name="c1" value="지금 것에 대기 기능 더하기" data-rec><b>지금 것에 대기 기능 더하기<span class="tag rec" style="color:var(--panel)">추천</span></b><span>잘 되는 코드를 거의 그대로 쓴다. 영상 창은 따로 뜬다.</span></label><label class="opt"><input type="radio" name="c1" value="브라우저 안으로 옮기기"><b>브라우저 안으로 옮기기</b><span>Windows 파이썬 설치가 필요 없고 화면이 하나로 합쳐진다. 추적 코드를 새로 쓰고, 브라우저가 RViz에 가려졌을 때 느려지지 않는지 먼저 확인해야 한다.</span></label><label class="opt"><input type="radio" name="c1" value="지금처럼 따로 실행"><b>지금처럼 따로 실행</b><span>고칠 것이 없다. 터미널 하나는 계속 쓴다.</span></label></div></fieldset>
+<fieldset data-id="로봇을 보는 화면"><legend>로봇을 보는 화면</legend><div class="opts"><label class="opt"><input type="radio" name="c2" value="RViz 창 그대로" data-rec><b>RViz 창 그대로<span class="tag rec" style="color:var(--panel)">추천</span></b><span>추가 작업이 없다. 좌표계 표시 같은 도구도 그대로 쓴다.</span></label><label class="opt"><input type="radio" name="c2" value="콘솔 안에 3D로"><b>콘솔 안에 3D로</b><span>창이 하나 줄어든다. 로봇 모델을 브라우저에서 그리는 작업이 따로 필요하고, 4회차에 Gazebo 화면이 생기면 쓸모가 줄 수 있다.</span></label></div></fieldset>
+<fieldset data-id="up.sh를 실행하면 무엇까지 켤까"><legend>up.sh를 실행하면 무엇까지 켤까</legend><p class="why">웹캠은 어느 쪽이든 버튼을 눌러야 켜집니다.</p><div class="opts"><label class="opt"><input type="radio" name="c3" value="시뮬레이터까지" data-rec><b>시뮬레이터까지<span class="tag rec" style="color:var(--panel)">추천</span></b><span>거의 모든 작업에 필요하다. 조종은 직접 시작한다.</span></label><label class="opt"><input type="radio" name="c3" value="콘솔만"><b>콘솔만</b><span>RViz 창이 멋대로 뜨지 않는다. 매번 버튼을 한 번 더 누른다.</span></label></div></fieldset>
+<fieldset data-id="제어 코드를 저장하면"><legend>제어 코드를 저장하면</legend><p class="why">hand_teleop.py에 해당합니다. 꺼져 있을 때는 아무 일도 하지 않습니다.</p><div class="opts"><label class="opt"><input type="radio" name="c4" value="자동으로 다시 켜기" data-rec><b>자동으로 다시 켜기<span class="tag rec" style="color:var(--panel)">추천</span></b><span>껐다 켜는 일이 없어진다. 조종 중에 저장하면 팔이 잠깐 선다. 기록 중에는 미룬다.</span></label><label class="opt"><input type="radio" name="c4" value="표시만 하고 버튼으로"><b>표시만 하고 버튼으로</b><span>&quot;코드가 바뀜&quot;이라고만 알린다. 원할 때 누른다.</span></label></div></fieldset>
+<fieldset data-id="옛 스크립트"><legend>옛 스크립트</legend><p class="why">sim, hand, record, axis, home, stop은 콘솔과 하는 일이 겹칩니다. 함께 쓰면 같은 프로그램이 두 번 켜질 수 있습니다.</p><div class="opts"><label class="opt"><input type="radio" name="c5" value="4단계에서 겹치는 것만 지우기" data-rec><b>4단계에서 겹치는 것만 지우기<span class="tag rec" style="color:var(--panel)">추천</span></b><span>up, down, shell, keyboard, tracker만 남는다. 지운 것은 git에서 되찾을 수 있다.</span></label><label class="opt"><input type="radio" name="c5" value="모두 남기기"><b>모두 남기기</b><span>콘솔이 고장 나도 예전 방식으로 돌아간다. 두 번 켜지지 않도록 막는 코드가 필요하다.</span></label></div></fieldset>
+<fieldset data-id="언제 만들까"><legend>언제 만들까</legend><p class="why">3회차(Unreal에서 점 재생)가 다음 차례입니다.</p><div class="opts"><label class="opt"><input type="radio" name="c6" value="3회차 전에 네 단계 모두" data-rec><b>3회차 전에 네 단계 모두<span class="tag rec" style="color:var(--panel)">추천</span></b><span>2회차의 남은 y축 실험을 콘솔의 첫 시험으로 쓴다.</span></label><label class="opt"><input type="radio" name="c6" value="1~2단계만 먼저"><b>1~2단계만 먼저</b><span>시뮬레이터와 손 제어만 버튼이 된다. 웹캠은 당분간 따로 켠다.</span></label><label class="opt"><input type="radio" name="c6" value="4회차와 함께"><b>4회차와 함께</b><span>Gazebo가 정해진 뒤라 다시 고칠 일이 적다. 그때까지 지금 방식을 쓴다.</span></label></div></fieldset>
+
+</form>
+<div class="summary"><span class="count" id="count"></span><button type="button" class="ghost" id="fill">추천으로 채우기</button><button type="button" class="ghost" id="clear">지우기</button><button type="button" id="copy">선택 복사</button><textarea id="out" readonly aria-label="복사할 내용"></textarea></div>
+
+<h2 id="unknowns">확인한 것과 모르는 것</h2>
+<div class="card"><h3>오늘 직접 돌려 확인한 것</h3>
+<p class="sub">작업 중인 환경과 분리된 임시 컨테이너에서, RViz 창 없이 시험했습니다.</p>
+<table>
+  <tr><th>질문</th><th>결과</th></tr>
+  <tr><td>컨테이너를 새로 만들지 않고 시뮬레이터만 껐다 켤 수 있나</td><td>된다. 두 번 반복했고 끄는 데 0.4초와 1.0초, 남은 프로세스 없음</td></tr>
+  <tr><td>다시 켜면 얼마 만에 명령을 받나</td><td>6.5초와 6.2초</td></tr>
+  <tr><td>처음 자세로 되돌린 뒤 다음 실험이 정상인가</td><td>정상. 시작 위치가 매번 (0.307, 0.000, 0.590)으로 같았다</td></tr>
+  <tr><td>실험 버튼의 순서를 코드로 돌릴 수 있나</td><td>된다. 기록 → 이동 → 기록 끝을 네 번 돌려 모두 명령 100개가 남았다</td></tr>
+  <tr><td>Windows에서 컨테이너의 8800 포트가 열리나</td><td>열린다</td></tr>
+</table></div>
+<div class="card"><h3>아직 모르는 것</h3><table>
+  <tr><th>모르는 것</th><th>언제 확인</th><th>안 되면</th></tr>
+  <tr><td><code>up.sh</code>를 실행한 터미널을 닫아도 Windows의 손 추적기가 계속 도는가</td><td>3단계 처음</td><td>추적기만 터미널 하나를 쓴다</td></tr>
+  <tr><td>웹캠을 여러 번 여닫아도 안정적인가, 여는 데 얼마나 걸리나</td><td>3단계</td><td>한 번 연 뒤에는 열어 두고 보내기만 멈춘다</td></tr>
+  <tr><td>RViz 창까지 함께 껐다 켜도 깔끔하게 정리되는가</td><td>1단계</td><td>RViz를 따로 관리하는 실행 파일을 만든다</td></tr>
+</table></div>
+</main>
+
+<script>
+(function () {
+  var form = document.getElementById('decisions-form');
+  var sets = Array.prototype.slice.call(form.querySelectorAll('fieldset'));
+  var out = document.getElementById('out');
+  var KEY = 'handrelay-console-decisions';
+
+  function chosen(fs) { return fs.querySelector('input:checked'); }
+  function refresh() {
+    var n = sets.filter(chosen).length;
+    document.getElementById('count').textContent = sets.length + '개 중 ' + n + '개 선택';
+    var saved = {};
+    sets.forEach(function (fs) { var c = chosen(fs); if (c) saved[c.name] = c.value; });
+    try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+  }
+  function text() {
+    return 'HandRelay 콘솔 계획 결정\n' + sets.map(function (fs, i) {
+      var c = chosen(fs);
+      return (i + 1) + '. ' + fs.dataset.id + ': ' + (c ? c.value : '미정');
+    }).join('\n');
+  }
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    Object.keys(saved).forEach(function (name) {
+      var el = form.querySelector('input[name="' + name + '"][value="' + saved[name].replace(/"/g, '\\"') + '"]');
+      if (el) el.checked = true;
+    });
+  } catch (e) {}
+  form.addEventListener('change', refresh);
+  document.getElementById('fill').onclick = function () {
+    sets.forEach(function (fs) { if (!chosen(fs)) fs.querySelector('input[data-rec]').checked = true; });
+    refresh();
+  };
+  document.getElementById('clear').onclick = function () {
+    form.querySelectorAll('input:checked').forEach(function (el) { el.checked = false; });
+    out.style.display = 'none';
+    refresh();
+  };
+  document.getElementById('copy').onclick = function () {
+    var btn = this, t = text();
+    out.value = t; out.style.display = 'block'; out.select();
+    var done = function () { btn.textContent = '복사됨'; setTimeout(function () { btn.textContent = '선택 복사'; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done, function () { document.execCommand('copy'); done(); });
+    else { document.execCommand('copy'); done(); }
+  };
+  refresh();
+})();
+</script>
+</body>
+</html>

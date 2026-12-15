@@ -16,25 +16,42 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 
 ## 실행
 
-터미널 여러 개를 쓴다. 모두 저장소 루트(WSL)에서 실행한다.
+저장소 루트(WSL)에서 한 번 실행하면 시뮬레이터(RViz 창)와 손 추적기가 켜지고 브라우저에 콘솔이 열린다.
+그다음은 콘솔(http://localhost:8800)의 버튼으로 한다. 터미널은 닫아도 된다.
 
 ```bash
-./scripts/sim.sh        # 터미널 1: 데모 실행 (RViz 창이 뜬다). 종료는 Ctrl-C
-./scripts/shell.sh      # ROS 명령을 칠 셸
-
-# 손으로 조종
-./scripts/hand.sh       # 터미널 2: 손 위치를 Servo 명령으로 바꾸는 노드
-./scripts/tracker.sh    # 터미널 3: 웹캠 손 추적기 (영상 창이 뜬다). 종료는 영상 창에서 q
-
-# 키보드로 조종 (손 조종과 동시에 쓰지 않는다)
-./scripts/keyboard.sh
+./scripts/up.sh      # 켜기. 이미 켜져 있으면 그대로 둔다
+./scripts/down.sh    # 모두 끄기
 ```
 
-- `./scripts/axis.sh` : 집게를 한 축으로 움직이는 명령을 보낸다. [실습](#실습-집게를-한-축으로-직접-움직이기) 참고.
-- `./scripts/record.sh` : 명령과 관절 상태·집게 위치를 CSV 로 기록한다. [기록](#기록) 참고.
-- `./scripts/home.sh` : 팔을 초기 자세로 되돌린다. 특이점이나 관절 한계에서 멈췄을 때 쓴다.
-- `./scripts/stop.sh` : 컨테이너를 내린다.
-- `sim.sh` 는 실행할 때마다 컨테이너를 새로 만들므로 다시 실행하면 항상 초기 자세에서 시작한다.
+### 콘솔
+
+| 버튼 | 하는 일 |
+|---|---|
+| 시뮬레이터 다시 켜기 | 로봇이 초기 자세에서 새로 시작한다. 기록 중이면 기록을 끝낸다 |
+| 손 제어 켜기 / 끄기 | 손 위치를 Servo 명령으로 바꾸는 노드와 웹캠을 함께 켜고 끈다 |
+| 웹캠 켜기 / 끄기 | 웹캠만 켜고 끈다. 영상 창에서 `q` 를 눌러도 꺼진다 |
+| 처음 자세로 | 팔을 초기 자세로 되돌린다. 특이점이나 관절 한계에서 멈췄을 때 쓴다. 켜져 있던 손 제어는 도착한 뒤 다시 켜진다 |
+| 기록 시작 / 끝 | [기록](#기록) 참고 |
+| 실험 실행 | 처음 자세 → 기록 시작 → 한 축 이동 → 기록 끝을 한 번에 한다 |
+| 모두 정지 | 손 제어, 한 축 이동, 처음 자세로 가는 동작을 끈다. 따로 켠 기록은 계속된다 |
+
+- 손 제어와 한 축 실험은 같은 토픽으로 명령을 보내므로 동시에 켜지지 않는다.
+- `teleop/hand_teleop.py` 를 저장하면 켜져 있던 손 제어가 새 코드로 다시 켜진다. 기록 중이면 기록이 끝난 뒤에 켜진다.
+- 손 추적기(`tracker/`)나 콘솔 서버(`console/server.py`)를 고쳤을 때는 `down.sh` 뒤에 `up.sh` 를 실행한다.
+- 버튼과 같은 일을 터미널에서도 할 수 있다: `curl -X POST localhost:8800/api/home`. 주소 목록은 `console/server.py` 맨 위에 있다.
+
+터미널이 필요한 일은 다음과 같다.
+
+```bash
+./scripts/shell.sh      # ROS 명령을 칠 셸
+./scripts/keyboard.sh   # 키보드로 조종. 콘솔의 손 제어를 끄고 쓴다
+./scripts/tracker.sh    # 손 추적기만 직접 켜기 (--camera 1 로 다른 웹캠). 먼저 떠 있는 추적기가 없어야 한다
+```
+
+콘솔은 컨테이너의 주 프로세스인 `console/server.py` 와 화면 `console/index.html` 로 되어 있다.
+서버가 시뮬레이터, 손 제어, 기록 노드를 자식 프로세스로 켜고 끈다. Windows 에서 도는 손 추적기는
+0.5초마다 콘솔에 상태를 알리면서 웹캠을 켤지 묻고, 콘솔이 5초 동안 답하지 않으면 스스로 끝난다.
 
 ### 손 조작
 
@@ -54,11 +71,7 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 `teleop/hand_teleop.py` (컨테이너, UDP → `/servo_node/delta_twist_cmds`) 두 개다.
 `tracker.sh` 는 처음 실행할 때 Windows 쪽에 가상환경(`%LOCALAPPDATA%\HandRelay\venv`)을 만들고 MediaPipe 를 설치한다.
 
-감도는 노드 파라미터로 바꾼다.
-
-```bash
-./scripts/hand.sh --ros-args -p gain:=0.8 -p depth_gain:=0.0
-```
+감도는 `teleop/hand_teleop.py` 의 파라미터 기본값을 고쳐 저장하면 바로 바뀐다.
 
 | 파라미터 | 기본값 | 뜻 |
 |---|---|---|
@@ -129,12 +142,14 @@ ros2 topic echo /joint_states --once
 
 ## 실습: 집게를 한 축으로 직접 움직이기
 
-키보드 노드 없이 명령을 직접 보낸다. `keyboard.sh` 와 `hand.sh` 는 꺼 둔다.
+콘솔의 "한 축 실험" 에서 축, 기준 좌표계, 속도, 시간을 고르고 "실험 실행" 을 누른다. 손 제어와 `keyboard.sh` 는 꺼 둔다.
+기록은 `records/y_plus` 처럼 축과 방향으로 이름이 붙고, 같은 이름이 있으면 번호가 붙는다.
+기록 없이 명령만 보내려면 다음과 같이 한다.
 
 ```bash
-./scripts/axis.sh z 0.1                    # panda_link0 의 +z 로 0.1 m/s, 2초
-./scripts/axis.sh z -0.1                   # 속도의 부호를 바꾸면 반대 방향
-./scripts/axis.sh x 0.1 --frame panda_link8 --seconds 1
+./scripts/shell.sh python3 teleop/axis_move.py z 0.1      # panda_link0 의 +z 로 0.1 m/s, 2초
+./scripts/shell.sh python3 teleop/axis_move.py z -0.1     # 속도의 부호를 바꾸면 반대 방향
+./scripts/shell.sh python3 teleop/axis_move.py x 0.1 --frame panda_link8 --seconds 1
 ```
 
 `teleop/axis_move.py` 가 Servo 를 트위스트 입력 모드로 바꾼 뒤 `TwistStamped` 를 50 Hz 로 보내고,
@@ -151,14 +166,14 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 - `stamp: now` 는 필수다. 0.1초보다 오래된 명령은 Servo 가 버린다.
 - 속도 단위는 m/s 다 (`command_in_type: speed_units`).
 
-**순서**: 보내기 전에 집게가 어느 방향으로 얼마나 갈지 적어 두고, `record.sh` 로 기록하면서 보낸 뒤
-기록의 위치 변화와 비교한다. 실험 사이에는 `./scripts/home.sh` 로 초기 자세로 되돌린다.
+**순서**: 실행하기 전에 집게가 어느 방향으로 얼마나 갈지 적어 두고, 실행한 뒤 기록 목록의 "집게 변화" 와 비교한다.
+실험은 항상 초기 자세에서 시작한다.
 
-| 실험 | 명령 | 예측 |
+| 실험 | 축, 속도, 기준 | 예측 |
 |---|---|---|
-| A | `axis.sh z 0.1` | |
-| B | `axis.sh z 0.1 --frame panda_link8` | |
-| C | `axis.sh x 0.1 --frame panda_link8` | |
+| A | z, 0.1 m/s, 바닥 | |
+| B | z, 0.1 m/s, 손끝 | |
+| C | x, 0.1 m/s, 손끝 | |
 
 <details>
 <summary>초기 자세에서 실측한 결과 (예측한 뒤에 열어 보기)</summary>
@@ -173,12 +188,8 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 
 ## 기록
 
-```bash
-./scripts/record.sh z_plus     # records/z_plus/ 에 기록. 종료는 Ctrl-C
-```
-
-기록 노드(`recorder/recorder.py`)를 먼저 켜고 팔을 움직인 뒤 Ctrl-C 로 끝낸다. 끝낼 때 명령 수와 집게 위치의 변화를 출력한다.
-이름을 생략하면 현재 시각이 폴더 이름이 된다. `records/` 는 git 에 올리지 않는다.
+콘솔에서 이름을 적고 "기록 시작" 을 누른다. "● 기록 중" 이 나온 뒤에 움직이고 "기록 끝" 을 누르면 `records/<이름>/` 에 남는다.
+이름을 비우면 현재 시각이 폴더 이름이 된다. 이미 있는 이름에는 덮어쓰지 않는다. `records/` 는 git 에 올리지 않는다.
 
 | 파일 | 한 줄 | 열 |
 |---|---|---|
@@ -188,7 +199,7 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 - `stamp` 는 메시지에 찍힌 시각(초, 1970년 기준)이고 `t` 는 기록을 시작한 뒤 흐른 시간(초)이다. 두 파일의 시간 기준이 같아서 명령과 움직임의 시점을 바로 비교할 수 있다.
 - 집게 자세는 `panda_link0` 에서 본 `panda_hand` 다. 위치는 m, 자세는 쿼터니언. 오른손 좌표계이고 x 앞, y 왼쪽, z 위.
 - 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
-- 다른 좌표계를 기록하려면 `./scripts/record.sh 이름 --ros-args -p ee_frame:=panda_link8`
+- 다른 좌표계를 기록하려면 `./scripts/shell.sh python3 recorder/recorder.py records/이름 --ros-args -p ee_frame:=panda_link8` (종료는 Ctrl-C)
 
 ## 다음 단계
 

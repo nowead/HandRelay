@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """보낸 명령과 그 결과(관절 상태, 집게 위치)를 시각과 함께 CSV 로 남긴다. 컨테이너 안에서 실행한다.
 
-  recorder.py records/z_plus      # 이 폴더에 두 파일을 만든다. 종료는 Ctrl-C
+  recorder.py records/z_plus      # 이 폴더에 두 파일을 만든다. 종료는 Ctrl-C (콘솔의 "기록 끝" 도 같다)
 
   commands.csv  Servo 가 받은 트위스트 명령. 메시지 하나가 한 줄.
   states.csv    /joint_states 메시지 하나가 한 줄. 같은 시각의 집게 자세(TF)를 함께 적는다.
@@ -119,7 +119,7 @@ class Recorder(Node):
         print(f"\n기록 끝: {self.out_dir}")
         print(f"  명령 {self.command_count}개 (commands.csv)")
         if self.first_position is None:
-            print("  집게 위치를 하나도 받지 못했다. sim.sh 가 떠 있는지 확인한다.")
+            print("  집게 위치를 하나도 받지 못했다. 시뮬레이터가 켜져 있는지 확인한다.")
             return
         fmt = lambda values: "(" + ", ".join(f"{value:+.3f}" for value in values) + ")"
         change = [b - a for a, b in zip(self.first_position, self.last_position)]

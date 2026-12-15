@@ -1,5 +1,8 @@
 """웹캠에서 손을 찾아 손바닥 위치를 UDP 로 보낸다. Windows 의 Python 으로 실행한다.
 
+켜지면 웹캠을 열지 않고 기다리다가, 콘솔(console/server.py)에서 웹캠을 켜면 그때 연다.
+콘솔과 연결이 끊기면 스스로 끝난다.
+
 프레임마다 JSON 한 줄을 보낸다.
   손이 보일 때  {"seq": 12, "hand": true, "x": 0.52, "y": 0.31, "size": 0.14}
   손이 없을 때  {"seq": 13, "hand": false}
@@ -11,7 +14,7 @@ import json
 import math
 import os
 import socket
-import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -26,7 +29,40 @@ MODEL_URL = (
 )
 # 손목(0)과 네 손가락 뿌리(5, 9, 13, 17). 손가락을 접었다 펴도 거의 움직이지 않는 점들이다.
 PALM = (0, 5, 9, 13, 17)
-WINDOW = "HandRelay tracker (q: quit)"
+WINDOW = "HandRelay tracker (q: close)"
+# 이 시간 동안 콘솔에 닿지 않으면 콘솔이 꺼진 것으로 보고 끝낸다 (s)
+CONSOLE_TIMEOUT = 5.0
+
+
+class ConsoleLink(threading.Thread):
+    """0.5초마다 콘솔에 상태를 알리고, 웹캠을 켜야 하는지 답을 받는다."""
+
+    def __init__(self, url: str):
+        super().__init__(daemon=True)
+        self.url = url + "/api/tracker"
+        self.status = {"open": False}
+        self.camera = False
+        self.last_reply = time.monotonic()
+        self.lock = threading.Lock()
+
+    @property
+    def lost(self) -> bool:
+        return time.monotonic() - self.last_reply > CONSOLE_TIMEOUT
+
+    def run(self) -> None:
+        while True:
+            self.report()
+            time.sleep(0.5)
+
+    def report(self, **event) -> None:
+        with self.lock:
+            data = json.dumps({**self.status, **event}).encode()
+            try:
+                with urllib.request.urlopen(self.url, data=data, timeout=2) as reply:
+                    self.camera = json.load(reply)["camera"]
+                self.last_reply = time.monotonic()
+            except OSError:
+                pass
 
 
 def load_model() -> bytes:
@@ -62,16 +98,13 @@ def draw(frame, landmarks, center) -> None:
     cv2.putText(frame, "TRACKING", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="웹캠 손 추적 결과를 UDP 로 보낸다.")
-    ap.add_argument("--host", default="127.0.0.1", help="받는 쪽 주소")
-    ap.add_argument("--port", type=int, default=5005)
-    ap.add_argument("--camera", type=int, default=0, help="웹캠 번호")
-    args = ap.parse_args()
-
+def track(args, link: ConsoleLink) -> None:
+    """웹캠을 열고 콘솔이 끄라고 하거나 영상 창이 닫힐 때까지 손 위치를 보낸다."""
     cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
     if not cap.isOpened():
-        sys.exit(f"웹캠 {args.camera} 번을 열 수 없습니다. 다른 프로그램이 쓰고 있는지 확인하세요.")
+        link.status = {"open": False, "error": f"웹캠 {args.camera}번을 열 수 없음. 다른 프로그램이 쓰는지 확인"}
+        link.report(closed=True)
+        return
 
     options = vision.HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_buffer=load_model()),
@@ -79,16 +112,19 @@ def main() -> None:
         num_hands=1,
     )
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    print(f"{args.host}:{args.port} 로 보내는 중. 종료하려면 영상 창에서 q 를 누르세요.")
+    print(f"{args.host}:{args.port} 로 보내는 중")
 
+    error = None
     with vision.HandLandmarker.create_from_options(options) as landmarker:
         start = time.monotonic()
         stamp_ms = -1
         seq = 0
-        while True:
+        fps = 0.0
+        last = start
+        while link.camera and not link.lost:
             ok, frame = cap.read()
             if not ok:
-                print("웹캠에서 영상을 읽지 못했습니다.")
+                error = "웹캠에서 영상을 읽지 못함"
                 break
             frame = cv2.flip(frame, 1)
             h, w = frame.shape[:2]
@@ -107,6 +143,11 @@ def main() -> None:
                 packet = {"seq": seq, "hand": True, "x": x, "y": y, "size": size}
             sock.sendto(json.dumps(packet).encode(), (args.host, args.port))
 
+            now = time.monotonic()
+            fps += 0.1 * (1.0 / max(now - last, 1e-3) - fps)
+            last = now
+            link.status = {"open": True, "hand": packet["hand"], "fps": fps}
+
             draw(frame, landmarks, center)
             cv2.imshow(WINDOW, frame)
             key = cv2.waitKey(1) & 0xFF
@@ -115,6 +156,28 @@ def main() -> None:
 
     cap.release()
     cv2.destroyAllWindows()
+    cv2.waitKey(1)
+    link.status = {"open": False, "error": error}
+    if link.camera:  # 콘솔이 끈 것이 아니라 여기서 닫았다
+        link.report(closed=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="웹캠 손 추적 결과를 UDP 로 보낸다.")
+    ap.add_argument("--host", default="127.0.0.1", help="받는 쪽 주소")
+    ap.add_argument("--port", type=int, default=5005)
+    ap.add_argument("--camera", type=int, default=0, help="웹캠 번호")
+    ap.add_argument("--console", default="http://127.0.0.1:8800", help="콘솔 주소")
+    args = ap.parse_args()
+
+    link = ConsoleLink(args.console)
+    link.start()
+    print(f"콘솔 {args.console} 에서 웹캠을 켜기를 기다리는 중")
+    while not link.lost:
+        if link.camera:
+            track(args, link)
+        time.sleep(0.1)
+    print("콘솔과 연결이 끊겨 끝냅니다.")
 
 
 if __name__ == "__main__":

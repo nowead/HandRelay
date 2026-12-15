@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 손 추적기를 Windows 의 Python 으로 실행한다. WSL 에는 웹캠이 없어서 Windows 에서 연다.
+# 보통은 up.sh 가 켠다. 웹캠은 콘솔에서 켤 때까지 열지 않는다.
 # 처음 실행할 때 Windows 쪽에 전용 가상환경(%LOCALAPPDATA%\HandRelay\venv)을 만든다.
 #   ./scripts/tracker.sh              # 0번 웹캠
 #   ./scripts/tracker.sh --camera 1   # 다른 웹캠

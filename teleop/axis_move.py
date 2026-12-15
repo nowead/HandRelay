@@ -31,7 +31,7 @@ def main():
 
     client = node.create_client(ServoCommandType, "/servo_node/switch_command_type")
     while not client.wait_for_service(timeout_sec=1.0):
-        node.get_logger().info("servo_node 를 기다리는 중 (sim.sh 가 떠 있어야 한다)")
+        node.get_logger().info("servo_node 를 기다리는 중 (시뮬레이터가 켜져 있어야 한다)")
     future = client.call_async(ServoCommandType.Request(command_type=ServoCommandType.Request.TWIST))
     rclpy.spin_until_future_complete(node, future)
     if not future.result().success:

@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""시뮬레이터, 손 제어, 기록을 켜고 끄고 지켜보는 콘솔 서버. 컨테이너의 주 프로세스로 돈다.
+
+화면은 http://localhost:8800 (console/index.html). 화면의 버튼은 아래 주소로 POST 를 보낸다.
+터미널에서도 같은 일을 할 수 있다: curl -X POST localhost:8800/api/home
+
+  /api/sim/restart   시뮬레이터를 다시 켠다
+  /api/hand/start    손 제어와 웹캠을 켠다            /api/hand/stop    둘 다 끈다
+  /api/camera/start  웹캠만 켠다                      /api/camera/stop  웹캠만 끈다
+  /api/record/start  기록 시작 {"name": "z_plus"}     /api/record/stop  기록 끝
+  /api/experiment    처음 자세 -> 기록 -> 한 축 이동 -> 기록 끝
+                     {"axis": "y", "speed": 0.05, "seconds": 2, "frame": "panda_link0"}
+  /api/home          처음 자세로                      /api/stop         팔을 움직이는 것을 모두 끈다
+  /api/tracker       손 추적기(Windows)가 상태를 알리고 웹캠을 켤지 묻는다
+GET /api/state 는 지금 상태, /api/events 는 상태의 연속(SSE), /api/log?name=hand 는 로그의 끝부분이다.
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import rclpy
+from builtin_interfaces.msg import Duration
+from moveit_msgs.msg import ServoStatus
+from moveit_msgs.srv import ServoCommandType
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.time import Time
+from sensor_msgs.msg import JointState
+from tf2_ros import Buffer, TransformException, TransformListener
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+ROOT = Path(__file__).resolve().parent.parent
+RECORDS = ROOT / "records"
+HAND_FILE = ROOT / "teleop" / "hand_teleop.py"
+PORT = 8800
+
+HOME = dict(zip([f"panda_joint{i}" for i in range(1, 8)], [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]))
+HOME_SECONDS = 3
+CHILD_ENV = {
+    **os.environ,
+    "PYTHONUNBUFFERED": "1",
+    "RCUTILS_COLORIZED_OUTPUT": "0",
+    "RCUTILS_CONSOLE_OUTPUT_FORMAT": "{time} [{severity}] {message}",
+}
+
+
+class Refused(Exception):
+    """지금은 할 수 없는 요청. 이유를 화면에 보여 준다."""
+
+
+class Cancelled(Exception):
+    """'모두 정지' 로 중단됨."""
+
+
+class Program:
+    """켜고 끌 수 있는 프로그램 하나. 자식 프로세스까지 한 묶음으로 다룬다."""
+
+    def __init__(self, name, command, long_running):
+        self.command = command
+        self.long_running = long_running  # 스스로 끝나면 안 되는 프로그램인가
+        self.log = Path(f"/tmp/{name}.log")
+        self.log.touch()
+        self.proc = None
+        self.since = None  # 켜진 시각 또는 스스로 끝난 시각
+
+    @property
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, *args):
+        self.stop()
+        with open(self.log, "w") as log:
+            self.proc = subprocess.Popen(
+                [*self.command, *args], stdout=log, stderr=log, env=CHILD_ENV, start_new_session=True
+            )
+        self.since = time.time()
+
+    def stop(self):
+        if self.proc is None:
+            return
+        proc, self.proc = self.proc, None
+        # SIGINT 로 안 끝나거나 자식이 남아 있으면 강제로 끝낸다.
+        for sig in (signal.SIGINT, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+                proc.wait(timeout=15)
+            except ProcessLookupError:
+                return
+            except subprocess.TimeoutExpired:
+                pass
+
+    def state(self):
+        if self.proc is None:
+            return {"status": "off"}
+        code = self.proc.poll()
+        if code is None:
+            return {"status": "on", "since": self.since}
+        if code == 0 and not self.long_running:
+            return {"status": "off"}
+        return {"status": "failed", "code": code}
+
+    def tail(self):
+        with open(self.log, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 8000))
+            return "\n".join(f.read().decode(errors="replace").splitlines()[-40:])
+
+
+class Console(Node):
+    def __init__(self):
+        super().__init__("console")
+        self.sim = Program("sim", ["ros2", "launch", "moveit_servo", "demo_ros_api.launch.py"], True)
+        self.hand = Program("hand", ["python3", str(HAND_FILE)], True)
+        self.recorder = Program("record", ["python3", str(ROOT / "recorder" / "recorder.py")], False)
+        self.axis = Program("axis", ["python3", str(ROOT / "teleop" / "axis_move.py")], False)
+        self.programs = {"sim": self.sim, "hand": self.hand, "record": self.recorder, "axis": self.axis}
+
+        self.lock = threading.Lock()  # 버튼 요청은 한 번에 하나씩 처리한다
+        self.task = None  # 진행 중인 긴 작업의 이름
+        self.task_thread = None
+        self.cancel = threading.Event()
+        self.error = None
+        self.hand_wanted = False  # 사용자가 손 제어를 켜 두었는가. 오류로 죽어도 유지된다
+        self.hand_mtime = HAND_FILE.stat().st_mtime
+        self.record_name = None
+        self.record_cache = {}
+
+        self.camera = False
+        self.tracker = {}
+        self.tracker_seen = 0.0
+
+        self.joints = {}
+        self.joints_seen = 0.0
+        self.servo = None
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.create_subscription(JointState, "/joint_states", self.on_joints, 10)
+        self.create_subscription(ServoStatus, "/servo_node/status", self.on_servo, 10)
+        self.trajectory = self.create_publisher(JointTrajectory, "/panda_arm_controller/joint_trajectory", 10)
+        self.servo_client = self.create_client(ServoCommandType, "/servo_node/switch_command_type")
+        self.create_timer(1.0, self.watch_hand_file)
+        self.sim.start()
+
+    # ── ROS 에서 받는 것 ──────────────────────────────
+
+    def on_joints(self, msg):
+        self.joints = dict(zip(msg.name, msg.position))
+        self.joints_seen = time.monotonic()
+
+    def on_servo(self, msg):
+        self.servo = {"code": msg.code, "message": msg.message}
+
+    def sim_ready(self):
+        return self.sim.running and time.monotonic() - self.joints_seen < 1.0 and self.servo_client.service_is_ready()
+
+    def gripper(self):
+        try:
+            p = self.tf_buffer.lookup_transform("panda_link0", "panda_hand", Time()).transform.translation
+        except TransformException:
+            return None
+        return [p.x, p.y, p.z]
+
+    def watch_hand_file(self):
+        """손 제어 코드가 저장되면 다시 켠다. 기록 중이거나 다른 작업 중이면 끝날 때까지 미룬다."""
+        if not self.hand_changed() or self.recorder.running:
+            return
+        with self.lock:
+            if not self.task:
+                self.run_task("손 제어 다시 켜기", self.start_hand)
+
+    def hand_changed(self):
+        try:
+            return self.hand_wanted and HAND_FILE.stat().st_mtime != self.hand_mtime
+        except FileNotFoundError:  # 편집기가 파일을 바꿔 끼우는 순간
+            return False
+
+    # ── 긴 작업 ───────────────────────────────────────
+
+    def run_task(self, name, work):
+        """시간이 걸리는 일을 따로 돌린다. 한 번에 하나만 돈다."""
+        if self.task:
+            raise Refused(f"'{self.task}' 작업이 끝난 뒤에 할 수 있습니다.")
+
+        def run():
+            try:
+                work()
+            except Cancelled:
+                pass
+            except Exception as e:
+                self.error = f"{name}: {e}"
+                self.get_logger().error(self.error)
+            finally:
+                self.task = None
+
+        self.cancel.clear()
+        self.task = name
+        self.task_thread = threading.Thread(target=run, daemon=True)
+        self.task_thread.start()
+
+    def wait(self, done, timeout, what):
+        deadline = time.monotonic() + timeout
+        while not done():
+            if self.cancel.wait(0.05):
+                raise Cancelled
+            if time.monotonic() > deadline:
+                raise TimeoutError(what)
+
+    def start_hand(self):
+        self.hand_mtime = HAND_FILE.stat().st_mtime
+        self.hand.start()
+
+    def move_joints(self, positions, seconds):
+        msg = JointTrajectory(joint_names=list(positions))
+        whole = int(seconds)
+        msg.points = [
+            JointTrajectoryPoint(
+                positions=list(positions.values()),
+                time_from_start=Duration(sec=whole, nanosec=int((seconds - whole) * 1e9)),
+            )
+        ]
+        self.trajectory.publish(msg)
+
+    def go_home(self):
+        self.move_joints(HOME, HOME_SECONDS)
+        try:
+            self.wait(
+                lambda: all(abs(self.joints[name] - value) < 0.002 for name, value in HOME.items()),
+                HOME_SECONDS + 3,
+                "팔이 처음 자세에 도착하지 않았습니다.",
+            )
+        except Cancelled:
+            self.move_joints({name: self.joints[name] for name in HOME}, 0.1)  # 지금 자세에서 선다
+            raise
+
+    def home_task(self):
+        # 손 제어가 켜져 있으면 잠깐 껐다가 도착한 뒤 다시 켠다.
+        self.hand.stop()
+        self.go_home()
+        if self.hand_wanted:
+            self.start_hand()
+
+    def restart_sim_task(self):
+        self.hand.stop()
+        self.recorder.stop()
+        self.sim.stop()
+        self.servo = None
+        self.sim.start()
+        if self.hand_wanted:
+            self.start_hand()  # Servo 가 뜰 때까지 스스로 기다린다
+
+    def experiment_task(self, name, args):
+        try:
+            self.go_home()
+            self.start_recorder(name)
+            self.wait(self.recorder_ready, 15, "기록이 시작되지 않았습니다.")
+            self.axis.start(*args)
+            self.wait(lambda: not self.axis.running, 30, "한 축 이동이 끝나지 않았습니다.")
+            if self.axis.state()["status"] == "failed":
+                raise RuntimeError("한 축 이동이 실패했습니다. 로그를 확인하세요.")
+            stop_at = time.monotonic() + 1.0  # 팔이 완전히 멈추는 모습까지 남긴다
+            self.wait(lambda: time.monotonic() > stop_at, 5, "")
+        finally:
+            self.axis.stop()
+            self.recorder.stop()
+
+    def start_recorder(self, name):
+        self.record_name = name
+        self.recorder.start(str(RECORDS / name))
+
+    def recorder_ready(self):
+        """기록 노드가 뜨는 데 2초쯤 걸린다. 파일에 값이 쌓이기 시작해야 기록 중인 것이다."""
+        states = RECORDS / self.record_name / "states.csv"
+        return self.recorder.running and states.exists() and states.stat().st_size > 1000
+
+    # ── 버튼 ──────────────────────────────────────────
+
+    def need_sim(self):
+        if not self.sim_ready():
+            raise Refused("시뮬레이터가 아직 준비되지 않았습니다.")
+
+    def need_idle(self):
+        if self.task:
+            raise Refused(f"'{self.task}' 작업이 끝난 뒤에 할 수 있습니다.")
+
+    def api_sim_restart(self, body):
+        self.run_task("시뮬레이터 다시 켜기", self.restart_sim_task)
+
+    def api_hand_start(self, body):
+        self.need_idle()
+        self.hand_wanted = True
+        self.camera = True
+        self.start_hand()
+
+    def api_hand_stop(self, body):
+        self.need_idle()
+        self.hand_off()
+
+    def hand_off(self):
+        self.hand_wanted = False
+        self.camera = False
+        self.hand.stop()
+
+    def api_camera_start(self, body):
+        self.camera = True
+
+    def api_camera_stop(self, body):
+        self.camera = False
+
+    def api_record_start(self, body):
+        self.need_idle()
+        self.need_sim()
+        if self.recorder.running:
+            raise Refused("이미 기록하고 있습니다.")
+        name = str(body.get("name", "")).strip()
+        if not re.fullmatch(r"[\w-]+", name):
+            raise Refused("기록 이름에는 글자, 숫자, _, - 만 쓸 수 있습니다.")
+        if (RECORDS / name).exists():
+            raise Refused(f"'{name}' 기록이 이미 있습니다. 다른 이름을 쓰세요.")
+        self.start_recorder(name)
+
+    def api_record_stop(self, body):
+        self.need_idle()
+        self.recorder.stop()
+
+    def api_experiment(self, body):
+        self.need_idle()
+        self.need_sim()
+        if self.hand_wanted:
+            raise Refused("손 제어를 끈 뒤에 실행할 수 있습니다.")
+        if self.recorder.running:
+            raise Refused("기록을 끝낸 뒤에 실행할 수 있습니다.")
+        axis, frame = body.get("axis"), body.get("frame", "panda_link0")
+        try:
+            speed, seconds = float(body.get("speed")), float(body.get("seconds"))
+        except (TypeError, ValueError):
+            raise Refused("속도와 시간은 숫자여야 합니다.")
+        if axis not in ("x", "y", "z") or frame not in ("panda_link0", "panda_link8"):
+            raise Refused("축이나 기준 좌표계가 잘못됐습니다.")
+        if not (0 < abs(speed) <= 0.5 and 0 < seconds <= 10):
+            raise Refused("속도는 0.5 m/s, 시간은 10초까지입니다.")
+        base = f"{axis}_{'plus' if speed > 0 else 'minus'}" + ("_link8" if frame == "panda_link8" else "")
+        name, n = base, 2
+        while (RECORDS / name).exists():
+            name, n = f"{base}_{n}", n + 1
+        args = [axis, f"{speed:.4f}", "--seconds", f"{seconds:.3f}", "--frame", frame]
+        self.run_task(f"한 축 실험 {name}", lambda: self.experiment_task(name, args))
+
+    def api_home(self, body):
+        self.need_sim()
+        self.run_task("처음 자세로", self.home_task)
+
+    def api_stop(self, body):
+        self.cancel.set()
+        self.hand_off()
+        self.axis.stop()
+        if self.task:
+            self.task_thread.join(timeout=20)
+            self.hand_off()  # 중단되기 직전에 작업이 손 제어를 다시 켰을 수 있다
+
+    def on_tracker(self, body):
+        self.tracker = body
+        self.tracker_seen = time.monotonic()
+        if body.get("closed"):  # 영상 창을 닫았거나 웹캠을 열지 못했다
+            self.camera = False
+        return {"camera": self.camera}
+
+    # ── 화면에 보낼 상태 ──────────────────────────────
+
+    def state(self):
+        ready = self.sim_ready()
+        programs = {name: program.state() for name, program in self.programs.items()}
+        if programs["sim"]["status"] == "on" and not ready:
+            programs["sim"]["status"] = "starting"
+        if programs["record"]["status"] == "on" and not self.recorder_ready():
+            programs["record"]["status"] = "starting"
+        return {
+            "programs": programs,
+            "task": self.task,
+            "error": self.error,
+            "hand_wanted": self.hand_wanted,
+            "hand_changed": self.hand_changed(),
+            "camera": {
+                "wanted": self.camera,
+                "alive": time.monotonic() - self.tracker_seen < 2.0,
+                **{key: self.tracker.get(key) for key in ("open", "hand", "fps", "error")},
+            },
+            "gripper": self.gripper() if ready else None,
+            "servo": self.servo if ready else None,
+            "recording": self.record_name if self.recorder.running else None,
+            "records": self.records(),
+        }
+
+    def records(self):
+        """기록 폴더마다 길이, 명령 수, 집게 위치의 변화. 바뀌지 않은 파일은 다시 읽지 않는다."""
+        rows = []
+        for states in RECORDS.glob("*/states.csv"):
+            name = states.parent.name
+            if self.recorder.running and name == self.record_name:
+                continue
+            mtime = states.stat().st_mtime
+            if self.record_cache.get(name, {}).get("time") != mtime:
+                self.record_cache[name] = {"name": name, "time": mtime, **summarize(states.parent)}
+            rows.append(self.record_cache[name])
+        return sorted(rows, key=lambda row: -row["time"])
+
+
+def summarize(folder):
+    with open(folder / "commands.csv") as f:
+        commands = sum(1 for _ in f) - 1
+    with open(folder / "states.csv") as f:
+        f.readline()
+        first = last = f.readline()
+        for last in f:
+            pass
+    if not first:
+        return {"commands": commands, "seconds": 0.0, "change": None}
+    a, b = ([float(value) for value in line.split(",")[1:5]] for line in (first, last))
+    return {"commands": commands, "seconds": b[0] - a[0], "change": [q - p for p, q in zip(a[1:], b[1:])]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    console = None
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, body, kind="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/":
+            self.reply(200, (ROOT / "console" / "index.html").read_bytes(), "text/html")
+        elif url.path == "/api/state":
+            self.reply(200, self.console.state())
+        elif url.path == "/api/events":
+            self.stream()
+        elif url.path == "/api/log":
+            program = self.console.programs.get(parse_qs(url.query).get("name", [""])[0])
+            self.reply(200, program.tail().encode(), "text/plain") if program else self.reply(404, {})
+        else:
+            self.reply(404, {"error": "없는 주소"})
+
+    def stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            while True:
+                self.wfile.write(f"data: {json.dumps(self.console.state(), ensure_ascii=False)}\n\n".encode())
+                time.sleep(0.2)
+        except OSError:  # 화면을 닫았다
+            pass
+
+    def do_POST(self):
+        # 다른 웹사이트가 이 주소로 몰래 보내는 요청은 받지 않는다.
+        if self.headers.get("Origin") not in (None, f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+            return self.reply(403, {"error": "다른 사이트에서 온 요청"})
+        console = self.console
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        except ValueError:
+            return self.reply(400, {"error": "JSON 이 아닙니다."})
+        if self.path == "/api/tracker":
+            return self.reply(200, console.on_tracker(body))
+        action = {
+            "/api/sim/restart": console.api_sim_restart,
+            "/api/hand/start": console.api_hand_start,
+            "/api/hand/stop": console.api_hand_stop,
+            "/api/camera/start": console.api_camera_start,
+            "/api/camera/stop": console.api_camera_stop,
+            "/api/record/start": console.api_record_start,
+            "/api/record/stop": console.api_record_stop,
+            "/api/experiment": console.api_experiment,
+            "/api/home": console.api_home,
+            "/api/stop": console.api_stop,
+        }.get(self.path)
+        if action is None:
+            return self.reply(404, {"error": "없는 주소"})
+        try:
+            with console.lock:
+                console.error = None
+                action(body)
+        except Refused as e:
+            return self.reply(409, {"error": str(e)})
+        self.reply(200, {"ok": True})
+
+
+def main():
+    rclpy.init()
+    Handler.console = Console()
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        rclpy.spin(Handler.console)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+
+
+if __name__ == "__main__":
+    main()

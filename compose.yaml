@@ -14,9 +14,11 @@ services:
     ports:
       # Windows 에서 도는 손 추적기(tracker/hand_tracker.py)가 손 위치를 보내는 포트
       - "5005:5005/udp"
+      # 콘솔 화면. 이 컴퓨터에서만 열린다
+      - "127.0.0.1:8800:8800"
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ./:/workspace
     working_dir: /workspace
-    # 컨테이너는 대기만 하고, 실제 노드는 scripts/*.sh 가 docker exec 로 띄운다.
-    command: sleep infinity
+    # 콘솔 서버가 시뮬레이터와 나머지 노드를 켜고 끈다.
+    command: python3 /workspace/console/server.py
