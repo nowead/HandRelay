@@ -8,6 +8,7 @@
   /api/hand/start    손 제어와 웹캠을 켠다            /api/hand/stop    둘 다 끈다
   /api/camera/start  웹캠만 켠다                      /api/camera/stop  웹캠만 끈다
   /api/record/start  기록 시작 {"name": "z_plus"}     /api/record/stop  기록 끝
+  /api/replay        기록의 손 입력만 다시 틀어 손 제어를 다시 시험하고, 그 결과를 새로 기록한다 {"name": "run1"}
   /api/experiment    처음 자세 -> 기록 -> 한 축 이동 -> 기록 끝
                      {"axis": "y", "speed": 0.05, "seconds": 2, "frame": "panda_link0"}
   /api/pick          처음 자세 -> 블록을 집어 목표 구역에 놓고 성공을 판정한다 (sim/pick_place.py)
@@ -17,6 +18,7 @@
   /api/tracker       손 추적기(Windows)가 상태를 알리고 웹캠을 켤지 묻는다
 GET /api/state 는 지금 상태, /api/events 는 상태의 연속(SSE), /api/log?name=hand 는 로그의 끝부분이다.
 """
+import csv
 import json
 import os
 import re
@@ -33,6 +35,7 @@ import rclpy
 from builtin_interfaces.msg import Duration
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import PoseStamped
+from handrelay_msgs.msg import ControlEvent
 from moveit_msgs.msg import ServoStatus
 from moveit_msgs.srv import ServoCommandType
 from rclpy.action import ActionClient
@@ -41,13 +44,14 @@ from rclpy.node import Node
 from rclpy.time import Time
 from ros_gz_interfaces.srv import SetEntityPose
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "sim"))
-from pick_place import CLOSED, GRIP_FORCE, OPEN, block_reset_request, in_goal  # noqa: E402
+sys.path[:0] = [str(ROOT / "sim"), str(ROOT / "recorder")]
+from export import export  # noqa: E402
+from measure_stop import measure  # noqa: E402
+from pick_place import BLOCK, CLOSED, GRIP_FORCE, OPEN, block_request, in_goal  # noqa: E402
 
 RECORDS = ROOT / "records"
 HAND_FILE = ROOT / "teleop" / "hand_teleop.py"
@@ -133,12 +137,15 @@ class Console(Node):
     def __init__(self):
         super().__init__("console")
         self.sim = Program("sim", ["ros2", "launch", str(ROOT / "sim" / "sim.launch.py")], True)
+        self.bridge = Program("bridge", ["python3", str(ROOT / "teleop" / "hand_bridge.py")], True, SIM_TIME)
         self.hand = Program("hand", ["python3", str(HAND_FILE)], True, SIM_TIME)
         self.recorder = Program("record", ["python3", str(ROOT / "recorder" / "recorder.py")], False, SIM_TIME)
+        self.player = Program("player", ["ros2", "bag", "play", "--disable-keyboard-controls", "--delay", "3"], False)
         self.axis = Program("axis", ["python3", str(ROOT / "teleop" / "axis_move.py")], False, SIM_TIME)
         self.pick = Program("pick", ["python3", str(ROOT / "sim" / "pick_place.py")], False, SIM_TIME)
         self.programs = {
-            "sim": self.sim, "hand": self.hand, "record": self.recorder, "axis": self.axis, "pick": self.pick
+            "sim": self.sim, "bridge": self.bridge, "hand": self.hand, "record": self.recorder,
+            "player": self.player, "axis": self.axis, "pick": self.pick,
         }
 
         self.lock = threading.Lock()  # 버튼 요청은 한 번에 하나씩 처리한다
@@ -147,7 +154,7 @@ class Console(Node):
         self.cancel = threading.Event()
         self.error = None
         self.hand_wanted = False  # 사용자가 손 제어를 켜 두었는가. 오류로 죽어도 유지된다
-        self.hand_event = None  # 손 제어의 마지막 사건: resume 또는 stop <이유>. 켜면 대기에서 시작한다
+        self.hand_event = None  # 손 제어의 마지막 상태 변화: resume 또는 stop <이유>. 켜면 대기에서 시작한다
         self.hand_mtime = HAND_FILE.stat().st_mtime
         self.record_name = None
         self.record_cache = {}
@@ -165,7 +172,7 @@ class Console(Node):
         self.create_subscription(JointState, "/joint_states", self.on_joints, 10)
         self.create_subscription(ServoStatus, "/servo_node/status", self.on_servo, 10)
         self.create_subscription(PoseStamped, "/model/block/pose", self.on_block, 10)
-        self.create_subscription(String, "/handrelay/events", self.on_hand_event, 10)
+        self.create_subscription(ControlEvent, "/handrelay/events", self.on_hand_event, 10)
         self.trajectory = self.create_publisher(JointTrajectory, "/panda_arm_controller/joint_trajectory", 10)
         self.servo_client = self.create_client(ServoCommandType, "/servo_node/switch_command_type")
         self.gripper_client = ActionClient(self, GripperCommand, "/panda_hand_controller/gripper_cmd")
@@ -187,7 +194,8 @@ class Console(Node):
         self.block = [p.x, p.y, p.z]
 
     def on_hand_event(self, msg):
-        self.hand_event = msg.data
+        if msg.type in ("resume", "stop"):
+            self.hand_event = f"{msg.type} {msg.reason}".strip()
 
     def sim_ready(self):
         return (
@@ -252,7 +260,12 @@ class Console(Node):
     def start_hand(self):
         self.hand_mtime = HAND_FILE.stat().st_mtime
         self.hand_event = None
+        self.bridge.start()
         self.hand.start()
+
+    def stop_hand(self):
+        self.hand.stop()
+        self.bridge.stop()
 
     def move_joints(self, positions, seconds):
         msg = JointTrajectory(joint_names=list(positions))
@@ -266,12 +279,15 @@ class Console(Node):
         self.trajectory.publish(msg)
 
     def go_home(self):
-        self.move_joints(HOME, HOME_SECONDS)
+        self.go_to(HOME)
+
+    def go_to(self, target):
+        self.move_joints(target, HOME_SECONDS)
         try:
             self.wait(
-                lambda: all(abs(self.joints[name] - value) < 0.002 for name, value in HOME.items()),
+                lambda: all(abs(self.joints[name] - value) < 0.002 for name, value in target.items()),
                 HOME_SECONDS + 3,
-                "팔이 처음 자세에 도착하지 않았습니다.",
+                "팔이 시작 자세에 도착하지 않았습니다.",
             )
         except Cancelled:
             self.move_joints({name: self.joints[name] for name in HOME}, 0.1)  # 지금 자세에서 선다
@@ -279,14 +295,14 @@ class Console(Node):
 
     def home_task(self):
         # 손 제어가 켜져 있으면 잠깐 껐다가 도착한 뒤 다시 켠다.
-        self.hand.stop()
+        self.stop_hand()
         self.go_home()
         if self.hand_wanted:
             self.start_hand()
 
     def restart_sim_task(self):
-        self.hand.stop()
-        self.recorder.stop()
+        self.stop_hand()
+        self.stop_recorder()
         self.sim.stop()
         self.servo = None
         self.block = None
@@ -297,7 +313,7 @@ class Console(Node):
 
     def stop_sim_task(self):
         self.hand_off()
-        self.recorder.stop()
+        self.stop_recorder()
         self.sim.stop()
 
     def experiment_task(self, name, args):
@@ -313,7 +329,33 @@ class Console(Node):
             self.axis.stop()
             if self.recorder.running:
                 time.sleep(SETTLE)
-                self.recorder.stop()
+                self.stop_recorder()
+
+    def replay_task(self, source, name):
+        """기록이 시작될 때의 자세로 돌아가, 기록된 /hand 만 다시 튼다. 나머지는 지금의 코드와 시뮬레이터가 새로 만든다."""
+        try:
+            with open(source / "states.csv") as f:
+                first = {key: float(value) for key, value in next(csv.DictReader(f)).items()}
+            with open(source / "block.csv") as f:
+                block = next(csv.DictReader(f))
+            self.gripper_client.send_goal_async(gripper_goal(OPEN if first["panda_finger_joint1"] > 0.02 else CLOSED))
+            self.go_home()
+            self.block_client.call_async(block_request(*[float(block[axis]) for axis in "xyz"]))
+            self.go_to({joint: first[joint] for joint in HOME})
+            self.hand_event = None
+            self.hand.start()
+            self.wait(lambda: self.count_publishers("/handrelay/events"), 15, "손 제어가 켜지지 않았습니다.")
+            self.start_recorder(name)
+            self.wait(self.recorder_ready, 15, "기록이 시작되지 않았습니다.")
+            self.player.start(str(source / "bag"), "--topics", "/hand")
+            self.wait(lambda: not self.player.running, 600, "다시 틀기가 끝나지 않았습니다.")
+            if self.player.state()["status"] == "failed":
+                raise RuntimeError("기록을 다시 틀지 못했습니다. 로그를 확인하세요.")
+            self.cancel.wait(SETTLE)
+        finally:
+            self.player.stop()
+            self.hand.stop()
+            self.stop_recorder()
 
     def pick_task(self):
         try:
@@ -327,12 +369,22 @@ class Console(Node):
 
     def start_recorder(self, name):
         self.record_name = name
+        (RECORDS / name).mkdir(parents=True)
         self.recorder.start(str(RECORDS / name))
 
+    def stop_recorder(self):
+        if not self.recorder.running:
+            return
+        self.recorder.stop()
+        folder = RECORDS / self.record_name
+        if (folder / "bag").exists():
+            export(folder)
+        else:
+            folder.rmdir()  # 쓰기 시작하기 전에 끝냈다
+
     def recorder_ready(self):
-        """기록 노드가 뜨는 데 2초쯤 걸린다. 파일에 값이 쌓이기 시작해야 기록 중인 것이다."""
-        states = RECORDS / self.record_name / "states.csv"
-        return self.recorder.running and states.exists() and states.stat().st_size > 1000
+        """기록 노드는 모든 토픽이 들어온 다음에야 bag 폴더를 만들고 쓰기 시작한다."""
+        return self.recorder.running and (RECORDS / self.record_name / "bag").exists()
 
     # ── 버튼 ──────────────────────────────────────────
 
@@ -367,7 +419,7 @@ class Console(Node):
     def hand_off(self):
         self.hand_wanted = False
         self.camera = False
-        self.hand.stop()
+        self.stop_hand()
 
     def api_camera_start(self, body):
         self.camera = True
@@ -389,7 +441,7 @@ class Console(Node):
 
     def api_record_stop(self, body):
         self.need_idle()
-        self.recorder.stop()
+        self.stop_recorder()
 
     def api_experiment(self, body):
         self.need_idle()
@@ -407,11 +459,21 @@ class Console(Node):
         if not (0 < abs(speed) <= 0.5 and 0 < seconds <= 10):
             raise Refused("속도는 0.5 m/s, 시간은 10초까지입니다.")
         base = f"{axis}_{'plus' if speed > 0 else 'minus'}" + ("_link8" if frame == "panda_link8" else "")
-        name, n = base, 2
-        while (RECORDS / name).exists():
-            name, n = f"{base}_{n}", n + 1
+        name = unused_name(base)
         args = [axis, f"{speed:.4f}", "--seconds", f"{seconds:.3f}", "--frame", frame]
         self.run_task(f"한 축 실험 {name}", lambda: self.experiment_task(name, args))
+
+    def api_replay(self, body):
+        self.need_idle()
+        self.need_sim()
+        self.need_hand_off()
+        if self.recorder.running:
+            raise Refused("기록을 끝낸 뒤에 실행할 수 있습니다.")
+        source = next((row["name"] for row in self.records() if row["name"] == body.get("name") and row["stops"]), None)
+        if source is None:
+            raise Refused("정지가 들어 있는 기록만 다시 시험할 수 있습니다.")
+        name = unused_name(f"{source}_replay")
+        self.run_task(f"재시험 {name}", lambda: self.replay_task(RECORDS / source, name))
 
     def api_pick(self, body):
         self.need_idle()
@@ -428,14 +490,12 @@ class Console(Node):
     def move_gripper(self, position):
         self.need_idle()
         self.need_sim()
-        goal = GripperCommand.Goal()
-        goal.command.position, goal.command.max_effort = position, GRIP_FORCE
-        self.gripper_client.send_goal_async(goal)
+        self.gripper_client.send_goal_async(gripper_goal(position))
 
     def api_block_reset(self, body):
         self.need_idle()
         self.need_sim()
-        self.block_client.call_async(block_reset_request())
+        self.block_client.call_async(block_request(*BLOCK))
 
     def api_home(self, body):
         self.need_sim()
@@ -446,12 +506,13 @@ class Console(Node):
         self.hand_off()
         self.axis.stop()
         self.pick.stop()
+        self.player.stop()
         if self.task:
             self.task_thread.join(timeout=20)
             self.hand_off()  # 중단되기 직전에 작업이 손 제어를 다시 켰을 수 있다
         if self.recorder.running:
             time.sleep(SETTLE)
-            self.recorder.stop()
+            self.stop_recorder()
 
     def on_tracker(self, body):
         self.tracker = body
@@ -504,6 +565,19 @@ class Console(Node):
         return sorted(rows, key=lambda row: -row["time"])
 
 
+def gripper_goal(position):
+    goal = GripperCommand.Goal()
+    goal.command.position, goal.command.max_effort = position, GRIP_FORCE
+    return goal
+
+
+def unused_name(base):
+    name, n = base, 2
+    while (RECORDS / name).exists():
+        name, n = f"{base}_{n}", n + 1
+    return name
+
+
 def summarize(folder):
     with open(folder / "commands.csv") as f:
         commands = sum(1 for _ in f) - 1
@@ -513,9 +587,9 @@ def summarize(folder):
         for last in f:
             pass
     if not first:
-        return {"commands": commands, "seconds": 0.0, "change": None}
+        return {"commands": commands, "seconds": 0.0, "change": None, "stops": None}
     a, b = ([float(value) for value in line.split(",")[1:5]] for line in (first, last))
-    return {"commands": commands, "seconds": b[0] - a[0], "change": [q - p for p, q in zip(a[1:], b[1:])]}
+    return {"commands": commands, "seconds": b[0] - a[0], "change": [q - p for p, q in zip(a[1:], b[1:])], "stops": measure(folder)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -581,6 +655,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/record/stop": console.api_record_stop,
             "/api/experiment": console.api_experiment,
             "/api/pick": console.api_pick,
+            "/api/replay": console.api_replay,
             "/api/gripper/open": console.api_gripper_open,
             "/api/gripper/close": console.api_gripper_close,
             "/api/block/reset": console.api_block_reset,
@@ -607,6 +682,8 @@ def main():
         rclpy.spin(Handler.console)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    finally:
+        Handler.console.stop_recorder()  # 기록 중에 콘솔이 꺼져도 기록은 남긴다
 
 
 if __name__ == "__main__":

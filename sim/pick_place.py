@@ -38,9 +38,10 @@ def in_goal(block):
     return max(abs(block[0] - GOAL[0]), abs(block[1] - GOAL[1])) <= GOAL_HALF and abs(block[2] - BLOCK[2]) < 0.005
 
 
-def block_reset_request():
+def block_request(x, y, z):
+    """블록을 이 자리로 옮기는 요청."""
     request = SetEntityPose.Request(entity=Entity(name="block", type=Entity.MODEL))
-    request.pose.position.x, request.pose.position.y, request.pose.position.z = BLOCK
+    request.pose.position.x, request.pose.position.y, request.pose.position.z = x, y, z
     request.pose.orientation.w = 1.0
     return request
 
@@ -117,7 +118,7 @@ class PickPlace(Node):
         return "({:+.3f}, {:+.3f}, {:+.3f})".format(*self.block)
 
     def run(self):
-        self.call(SetEntityPose, "/world/cell/set_pose", block_reset_request())
+        self.call(SetEntityPose, "/world/cell/set_pose", block_request(*BLOCK))
         self.grip("집게 열기", OPEN)
         x, y, _ = BLOCK
         self.move("블록 위", (x, y, LIFT_Z))

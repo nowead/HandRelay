@@ -36,6 +36,7 @@
   pre { background: #14161a; color: #d6dae0; border-radius: 8px; padding: 12px 14px; margin: 0; height: 230px; overflow: auto; font: 12.5px/1.6 "D2Coding", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; } th { color: var(--sub); font-size: 13px; }
+  td { white-space: pre-line; vertical-align: top; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -82,13 +83,13 @@
 
   <section class="card">
     <h2>로그</h2>
-    <div class="tabs"><button data-log="sim">시뮬레이터</button><button data-log="hand">손 제어</button><button data-log="record">기록</button><button data-log="axis">한 축 이동</button><button data-log="pick">집고 놓기</button></div>
+    <div class="tabs"><button data-log="sim">시뮬레이터</button><button data-log="bridge">손 입력</button><button data-log="hand">손 제어</button><button data-log="record">기록</button><button data-log="player">다시 틀기</button><button data-log="axis">한 축 이동</button><button data-log="pick">집고 놓기</button></div>
     <pre id="log" tabindex="0"></pre>
   </section>
 
   <section class="card" style="margin-top:16px">
     <h2>기록 목록 (records/)</h2>
-    <table><thead><tr><th>이름</th><th>시각</th><th>길이</th><th>명령</th><th>집게 변화 x, y, z (m)</th></tr></thead><tbody id="records"></tbody></table>
+    <table><thead><tr><th>이름</th><th>시각</th><th>길이</th><th>명령</th><th>정지 (마지막 입력 → 실제 정지)</th><th>집게 변화 x, y, z (m)</th><th></th></tr></thead><tbody id="records"></tbody></table>
   </section>
 </main>
 <script>
@@ -107,6 +108,8 @@ const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent
 const dot = (id, kind) => { $(id).className = "dot " + kind; };
 const signed = v => { const t = Math.abs(v).toFixed(3); return (t === "0.000" ? "" : v < 0 ? "−" : "+") + t; };
 const ago = since => { const s = Math.max(0, Math.floor(Date.now() / 1000 - since)); return s < 60 ? s + "초" : Math.floor(s / 60) + "분 " + s % 60 + "초"; };
+
+const stopText = p => ({ hand_lost: "손 놓침", hand_jumped: "손 튐" }[p.reason]) + " " + p.requested.toFixed(2) + "초 · " + (p.stopped === null ? "정지 확인 못 함" : (p.stopped - p.last_input).toFixed(2) + "초 걸림");
 
 function draw(s) {
   state = s;
@@ -148,7 +151,7 @@ function draw(s) {
   $("expBtn").disabled = !!why || !idle;
   document.querySelectorAll(".idle").forEach(b => b.disabled = !idle || (b.classList.contains("ready") && !ready));
 
-  const dead = [["시뮬레이터", sim], ["손 제어", hand], ["기록", record]].filter(p => p[1].status === "failed").map(p => p[0]);
+  const dead = [["시뮬레이터", sim], ["손 입력", s.programs.bridge], ["손 제어", hand], ["기록", record]].filter(p => p[1].status === "failed").map(p => p[0]);
   const message = refused || s.error || (dead.length ? dead.join(", ") + " 프로그램이 멈췄습니다. 아래 로그를 확인하세요." + (hand.status === "failed" ? " hand_teleop.py 를 고쳐 저장하면 다시 켭니다." : "") : "");
   text("alert", message); $("alert").hidden = !message;
 
@@ -157,8 +160,14 @@ function draw(s) {
     recordsKey = key;
     $("records").replaceChildren(...s.records.map(r => {
       const tr = document.createElement("tr");
-      [r.name, new Date(r.time * 1000).toLocaleString("ko", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }), r.seconds.toFixed(1) + "초", r.commands + "개", r.change ? r.change.map(signed).join(", ") : "없음"]
+      [r.name, new Date(r.time * 1000).toLocaleString("ko", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }), r.seconds.toFixed(1) + "초", r.commands + "개", (r.stops || []).map(stopText).join("\n"), r.change ? r.change.map(signed).join(", ") : "없음"]
         .forEach(v => tr.insertCell().textContent = v);
+      const last = tr.insertCell();
+      if (r.stops && r.stops.length) {
+        const b = document.createElement("button");
+        b.textContent = "재시험"; b.className = "idle ready"; b.onclick = () => post("/api/replay", { name: r.name });
+        last.append(b);
+      }
       return tr;
     }));
   }

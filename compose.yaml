@@ -2,7 +2,9 @@
 # 공식 MoveIt 2 (ROS 2 Jazzy) 이미지에 Gazebo 를 더한 이미지(docker/Dockerfile)를 쓰고, WSLg 로 Gazebo 와 RViz 창을 띄운다.
 services:
   sim:
-    build: ./docker
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
     image: handrelay-sim
     container_name: handrelay
     init: true

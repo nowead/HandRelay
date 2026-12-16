@@ -3,7 +3,7 @@ build/
 install/
 log/
 
-# 실험 기록 (recorder/recorder.py)
+# 기록 (recorder/recorder.py)
 records/
 
 # Python

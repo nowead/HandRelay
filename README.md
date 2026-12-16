@@ -37,12 +37,13 @@ Gazebo 안의 Panda 로봇팔을 손, 키보드, 정해진 명령으로 움직�
 | 블록 처음 자리로 | 블록을 처음 자리에 되돌린다. 블록이 목표 구역 안에 놓여 있으면 초록 점이 켜진다 |
 | 집고 놓기 실행 | [집고 놓기](#집고-놓기) 참고 |
 | 기록 시작 / 끝 | [기록](#기록) 참고 |
+| 재시험 | 기록 목록에 있다. [재시험](#재시험) 참고 |
 | 실험 실행 | 처음 자세 → 기록 시작 → 한 축 이동 → 기록 끝을 한 번에 한다 |
 | 팔 멈추기 | 손 제어, 한 축 이동, 집고 놓기, 처음 자세로 가는 동작을 끈다. 집게는 그대로 둔다. 기록 중이면 1초 뒤 기록도 끝낸다. 시뮬레이터는 켜 둔다 |
 
 - 손 제어, 한 축 실험, 집고 놓기는 같은 토픽으로 명령을 보내므로 동시에 켜지지 않는다.
 - `teleop/hand_teleop.py` 를 저장하면 켜져 있던 손 제어가 새 코드로 다시 켜지고 대기 상태가 된다. 기록 중이면 기록이 끝난 뒤에 켜진다.
-- 손 추적기(`tracker/`)나 콘솔 서버(`console/server.py`)를 고쳤을 때는 `down.sh` 뒤에 `up.sh` 를 실행한다.
+- 손 추적기(`tracker/`)나 콘솔 서버(`console/server.py`)를 고쳤을 때는 `down.sh` 뒤에 `up.sh` 를 실행한다. `docker/` 나 `handrelay_msgs/` 를 고쳤을 때는 `up.sh` 만 실행하면 이미지를 다시 만든다.
 - 버튼과 같은 일을 터미널에서도 할 수 있다: `curl -X POST localhost:8800/api/home`. 주소 목록은 `console/server.py` 맨 위에 있다.
 
 터미널이 필요한 일은 다음과 같다.
@@ -90,10 +91,16 @@ Gazebo 안의 Panda 로봇팔을 손, 키보드, 정해진 명령으로 움직�
 - 손이 다시 보여도, `Space` 를 누르고 있던 채로 손이 나타나도 재개되지 않는다. 손이 보이는 상태에서 새로 눌러야 한다.
 - 멈춰도 집게는 그대로 있다. 재개한 뒤에는 손가락을 한 번 모아야 집게가 다시 손가락을 따르므로, 손을 벌린 채 재개해도 블록을 떨어뜨리지 않는다.
 - 손을 빼서 멈춘 뒤 다른 위치에서 재개하면 마우스를 들어 옮기듯 작업 범위를 옮길 수 있다.
-- 상태는 영상 창 위쪽과 콘솔에 나온다. 바뀔 때마다 `/handrelay/events` 토픽에 `resume`, `stop hand_lost`, `stop hand_jumped` 가 나간다.
+- 상태는 영상 창 위쪽과 콘솔에 나온다. 바뀔 때마다 `/handrelay/events` 토픽에 시각과 이유가 나간다.
 
-구성은 `tracker/hand_tracker.py` (Windows, 웹캠 → 손바닥 위치, 손가락 벌림, 높이 키 → UDP 5005) 와
-`teleop/hand_teleop.py` (컨테이너, UDP → `/servo_node/delta_twist_cmds` 와 `/panda_hand_controller/gripper_cmd`) 두 개다.
+손 입력은 세 프로그램을 차례로 거친다. 메시지 형식은 `handrelay_msgs/msg/` 에 있다.
+
+| 프로그램 | 하는 일 |
+|---|---|
+| `tracker/hand_tracker.py` (Windows) | 웹캠에서 손바닥 위치와 손가락 벌림을 읽어, 누른 키와 함께 UDP 5005 로 보낸다 |
+| `teleop/hand_bridge.py` (컨테이너) | UDP 를 `/hand` 토픽으로 옮긴다. 추적기에는 손 제어의 상태를 답한다 |
+| `teleop/hand_teleop.py` (컨테이너) | `/hand` 를 `/servo_node/delta_twist_cmds` 와 `/panda_hand_controller/gripper_cmd` 로 바꾼다 |
+
 `tracker.sh` 는 처음 실행할 때 Windows 쪽에 가상환경(`%LOCALAPPDATA%\HandRelay\venv`)을 만들고 MediaPipe 를 설치한다.
 
 감도는 `teleop/hand_teleop.py` 의 파라미터 기본값을 고쳐 저장하면 바로 바뀐다.
@@ -240,15 +247,53 @@ ros2 topic pub --use-sim-time -r 50 -t 100 /servo_node/delta_twist_cmds geometry
 콘솔에서 이름을 적고 "기록 시작" 을 누른다. "● 기록 중" 이 나온 뒤에 움직이고 "기록 끝" 을 누르면 `records/<이름>/` 에 남는다.
 이름을 비우면 현재 시각이 폴더 이름이 된다. 이미 있는 이름에는 덮어쓰지 않는다. `records/` 는 git 에 올리지 않는다.
 
-| 파일 | 한 줄 | 열 |
-|---|---|---|
-| `commands.csv` | Servo 가 받은 트위스트 명령 하나 (`/servo_node/delta_twist_cmds`) | `stamp, t, frame_id, vx, vy, vz, wx, wy, wz` |
-| `states.csv` | 관절 상태 하나 (`/joint_states`, 100 Hz) 와 같은 시각의 집게 자세 (TF) | `stamp, t, x, y, z, qx, qy, qz, qw, <관절 이름들>` |
+원본은 `bag/` 안의 rosbag (mcap) 이다. 기록을 끝낼 때 콘솔이 `recorder/export.py` 로 CSV 를 뽑는다.
 
-- `stamp` 는 메시지에 찍힌 시각(Gazebo 가 켜진 뒤 흐른 시간, 초)이고 `t` 는 첫 메시지부터 흐른 시간(초)이다. 두 파일의 시간 기준이 같아서 명령과 움직임의 시점을 바로 비교할 수 있다.
+| 파일 | 한 줄 | 열 (`stamp, t` 다음) |
+|---|---|---|
+| `states.csv` | 관절 상태 하나 (`/joint_states`, 100 Hz) 와 같은 시각의 집게 자세 (TF) | `x, y, z, qx, qy, qz, qw, <관절 위치>, <관절 속도 _vel>` |
+| `commands.csv` | Servo 가 받은 트위스트 명령 (`/servo_node/delta_twist_cmds`) | `frame_id, vx, vy, vz, wx, wy, wz` |
+| `hand.csv` | 손 입력 (`/hand`) | `visible, x, y, pinch, height, space` |
+| `events.csv` | 손 제어의 사건 (`/handrelay/events`) | `type, reason, last_input_t` |
+| `block.csv` | 블록 자세 (`/model/block/pose`) | `x, y, z, qx, qy, qz, qw` |
+
+- `stamp` 는 Gazebo 가 켜진 뒤 흐른 시간(초)이고 `t` 는 첫 관절 상태부터 흐른 시간(초)이다. 모든 파일의 시간 기준이 같아서 손 입력, 명령, 움직임의 시점을 바로 비교할 수 있다.
+- 손 입력의 시각은 손 다리 노드에 **도착한 순간**이다. 웹캠이 찍은 뒤 도착할 때까지의 지연은 들어 있지 않다.
+- 사건은 `resume`, `stop`(이유: `hand_lost`, `hand_jumped`), `close`, `open` 이다.
 - 집게 자세는 `panda_link0` 에서 본 `panda_hand` 다. 위치는 m, 자세는 쿼터니언. 오른손 좌표계이고 x 앞, y 왼쪽, z 위.
-- 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
-- 다른 좌표계를 기록하려면 `./scripts/shell.sh python3 recorder/recorder.py records/이름 --ros-args -p use_sim_time:=true -p ee_frame:=panda_link8` (종료는 Ctrl-C)
+- 관절은 rad 와 rad/s (손가락은 m 와 m/s), 속도 명령은 m/s 와 rad/s.
+- 다른 좌표계의 위치를 뽑으려면 `./scripts/shell.sh python3 recorder/export.py records/이름 --frame panda_link8`
+
+## 정지 시각 재기
+
+```bash
+python3 recorder/measure_stop.py records/run1
+```
+
+정지마다 세 시각을 첫 재개부터 흐른 시간(초)으로 보여 준다. 콘솔의 기록 목록에도 정지 요청 시각과 걸린 시간이 나온다.
+
+| 시각 | 읽는 곳 |
+|---|---|
+| 마지막 입력: 손 제어가 마지막으로 따라간 손 입력을 받은 순간 | `events.csv` |
+| 정지 요청: 손 제어가 명령을 끊은 순간 | `events.csv` |
+| 실제 정지: 모든 관절의 속도가 `STOP_SPEED` 아래로 내려가 0.5초 동안 그대로인 첫 순간 | `states.csv` |
+
+`STOP_SPEED` 는 `recorder/measure_stop.py` 에 있고 지금은 0.01 rad/s 다. 작게 잡을수록 정지가 늦은 것으로 나온다.
+
+## 재시험
+
+기록 목록에서 정지가 들어 있는 기록의 "재시험" 을 누르면, 팔과 블록을 그 기록이 시작될 때의 자리로 돌려놓고 저장된 `/hand` 만 다시 튼다.
+명령과 움직임은 지금의 `teleop/hand_teleop.py` 와 시뮬레이터가 새로 만들고, 그 결과가 `<이름>_replay` 로 기록된다.
+제어 코드나 `hand_timeout` 같은 값을 바꾼 뒤 같은 손 입력에 어떻게 반응하는지 비교할 때 쓴다.
+
+```bash
+python3 recorder/measure_stop.py records/run1 records/run1_replay
+```
+
+- 대기 상태에서, 블록을 들지 않은 채 기록을 시작해야 한다. 재개(Space)부터 들어 있어야 다시 틀 수 있다.
+- 손 제어를 꺼야 실행할 수 있다. 웹캠 입력과 섞이지 않게 하기 위해서다.
+- 조종하던 중에 기록이 끝났으면, 다시 틀 때 입력이 끊기면서 정지가 하나 더 생긴다.
+- 입력은 실제 시간에 맞춰 다시 튼다. 시뮬레이션이 실제보다 느려지면 정지 시각이 그만큼 어긋난다.
 
 ## Unreal 재생
 
@@ -285,5 +330,4 @@ Windows 에 Unreal Engine 5.8 과 Visual Studio 2022 (C++ 게임 개발) 가 있
 ## 다음 단계
 
 - 실제 손으로 감도(`gain`, `kp`)와 집는 기준(`pinch_close`, `pinch_open`) 맞추기
-- 손 입력과 정지·재개 사건을 함께 기록하고, 저장한 손 입력을 다시 넣어 같은 정지를 재현하기
-- 손 추적 끊김 재현: 입력이 끊겼을 때의 Servo 동작(`incoming_command_timeout`) 관찰
+- Unreal 에서 점 대신 팔 전체를 보여 주고, 정지·재개·집기·놓기를 시간축에 표시하기

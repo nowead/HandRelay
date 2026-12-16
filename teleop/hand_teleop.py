@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UDP 로 받은 손의 움직임을 MoveIt Servo 트위스트 명령과 집게 명령으로 바꿔 보낸다. 컨테이너 안에서 실행한다.
+"""손 입력(/hand)을 MoveIt Servo 트위스트 명령과 집게 명령으로 바꿔 보낸다. 컨테이너 안에서 실행한다.
 
 손이 움직인 만큼 손끝이 작업대와 나란한 평면에서 따라 움직인다(절대 위치가 아니라 이동량을 따른다).
 로봇 뒤에 서서 로봇과 같은 방향을 보고 있다고 가정한 대응이다.
@@ -13,24 +13,21 @@
   대기 -> 조종  손이 보일 때 Space 를 누르면. 그때의 손 위치가 새 기준점이 된다
   조종 -> 대기  손이 hand_timeout 동안 안 보이거나(hand_lost) 한 프레임에 멀리 튀면(hand_jumped)
 대기 중에는 명령을 보내지 않으므로 Servo 가 팔을 세운다. 집게는 그대로 둔다.
-상태가 바뀔 때마다 /handrelay/events 에 "resume" 또는 "stop <이유>" 를 보내고, 추적기에는 패킷마다 지금 상태를 답한다.
+상태가 바뀌거나 집게 명령을 보낼 때마다 /handrelay/events 에 알린다.
 """
-import json
 import math
-import socket
 import sys
-import time
 from pathlib import Path
 
 import rclpy
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import TwistStamped
+from handrelay_msgs.msg import ControlEvent, HandInput
 from moveit_msgs.srv import ServoCommandType
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
@@ -56,27 +53,22 @@ class HandTeleop(Node):
         self.max_lag = param("max_lag", 0.10)  # 밀려 있을 수 있는 거리 상한 (m)
         self.hand_timeout = param("hand_timeout", 0.2)  # 이 시간 동안 손이 안 보이면 놓친 것으로 보고 멈춘다 (s)
 
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(("0.0.0.0", param("port", 5005)))
-        self.sock.setblocking(False)
-
-        self.last_seq = 0
-        self.last_packet_time = 0.0
-        self.last_hand_time = None  # 마지막으로 손이 보인 시각
+        self.last_input = None  # 마지막으로 따라간 손 입력을 받은 시각
         self.prev = None  # 직전 (x, y)
         self.remaining = [0.0, 0.0]  # 손끝이 x, y 로 아직 가야 할 거리 (m)
         self.height = 0  # 높이 키. 1 위, -1 아래
         self.closed = None  # 재개한 뒤 집게에 마지막으로 보낸 명령. None 이면 아직 없다
         self.active = False  # 조종 중인가. 아니면 대기
-        self.reason = None  # 마지막으로 멈춘 이유
-        self.space = False  # 직전 패킷에서 Space 가 눌려 있었는가
+        self.space = False  # 직전 입력에서 Space 가 눌려 있었는가
 
         self.pub = self.create_publisher(TwistStamped, "/servo_node/delta_twist_cmds", 10)
-        self.events = self.create_publisher(String, "/handrelay/events", 10)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.gripper = ActionClient(self, GripperCommand, "/panda_hand_controller/gripper_cmd")
         self.switch_to_twist()
+        # 준비가 끝난 뒤에 만든다. 이 토픽이 보이면 손 제어가 켜진 것이다 (hand_bridge.py, console/server.py)
+        self.events = self.create_publisher(ControlEvent, "/handrelay/events", 10)
+        self.create_subscription(HandInput, "/hand", self.on_hand, 10)
         self.create_timer(1.0 / RATE_HZ, self.tick)
         self.get_logger().info("대기: 손을 보이고 Space 를 누르면 시작한다")
 
@@ -89,42 +81,20 @@ class HandTeleop(Node):
         if not future.result().success:
             raise RuntimeError("Servo 를 트위스트 입력 모드로 바꾸지 못했다")
 
-    def read_packets(self):
-        """도착해 있는 패킷을 모두 처리하고, 보낸 쪽에 지금 상태를 답한다."""
-        while True:
-            try:
-                data, sender = self.sock.recvfrom(1024)
-            except BlockingIOError:
-                return
-            try:
-                packet = json.loads(data)
-                seq = int(packet["seq"])
-                space = bool(packet["space"])
-                hand = None
-                if packet["hand"]:
-                    hand = (float(packet["x"]), float(packet["y"]))
-                    pinch, height = float(packet["pinch"]), int(packet["height"])
-            except (ValueError, KeyError, TypeError):
-                continue
-
-            now = time.monotonic()
-            # 순서가 뒤바뀐 패킷은 버린다. 한동안 조용했다면 추적기가 다시 시작한 것이므로 받아들인다.
-            if seq <= self.last_seq and now - self.last_packet_time < 0.5:
-                continue
-            self.last_seq, self.last_packet_time = seq, now
-
-            pressed = space and not self.space  # 누르고 있는 것은 치지 않는다
-            self.space = space
-            self.height = 0
-            if hand is not None:
-                self.last_hand_time = now
-                if self.active:
-                    self.follow(hand, pinch, height)
-                elif pressed:
-                    self.resume()
-                self.prev = hand
-            state = {"active": self.active, "reason": self.reason, "gripper": self.closed is not None}
-            self.sock.sendto(json.dumps(state).encode(), sender)
+    def on_hand(self, msg):
+        pressed = msg.space and not self.space  # 누르고 있는 것은 치지 않는다
+        self.space = msg.space
+        self.height = 0
+        if not msg.visible:
+            return
+        hand = (msg.x, msg.y)
+        if self.active:
+            self.follow(hand, msg.pinch, msg.height)
+        elif pressed:
+            self.resume()
+        self.prev = hand
+        if self.active:
+            self.last_input = self.get_clock().now()
 
     def resume(self):
         """지금 손 위치를 새 기준점으로 삼아 조종을 시작한다."""
@@ -136,12 +106,11 @@ class HandTeleop(Node):
     def stop(self, reason):
         """명령을 끊고 재개 키를 기다린다. Servo 가 0.1초 뒤 팔을 세운다."""
         self.active = False
-        self.reason = reason
-        self.publish_event(f"stop {reason}")
+        self.publish_event("stop", reason=reason, last_input=self.last_input.to_msg())
 
-    def publish_event(self, event):
-        self.events.publish(String(data=event))
-        self.get_logger().info(event)
+    def publish_event(self, kind, **detail):
+        self.events.publish(ControlEvent(stamp=self.get_clock().now().to_msg(), type=kind, **detail))
+        self.get_logger().info(f"{kind} {detail.get('reason', '')}")
 
     def follow(self, hand, pinch, height):
         dx, dy = hand[0] - self.prev[0], hand[1] - self.prev[1]
@@ -173,7 +142,7 @@ class HandTeleop(Node):
         goal = GripperCommand.Goal()
         goal.command.position, goal.command.max_effort = (CLOSED if closed else OPEN), GRIP_FORCE
         self.gripper.send_goal_async(goal)
-        self.get_logger().info("집게 닫기" if closed else "집게 열기")
+        self.publish_event("close" if closed else "open")
 
     def vertical_speed(self):
         """높이 키에 따른 속도. 바닥을 누르면 팔이 휘어 옆으로 밀리므로, 집는 높이에 가까워지면 줄여서 거기서 멈춘다."""
@@ -187,8 +156,7 @@ class HandTeleop(Node):
         return speed
 
     def tick(self):
-        self.read_packets()
-        if self.active and time.monotonic() - self.last_hand_time > self.hand_timeout:
+        if self.active and (self.get_clock().now() - self.last_input).nanoseconds > self.hand_timeout * 1e9:
             self.stop("hand_lost")
         if not self.active:
             return
