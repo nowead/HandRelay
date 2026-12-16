@@ -1,8 +1,9 @@
 # HandRelay 시뮬레이션 컨테이너
-# 공식 MoveIt 2 (ROS 2 Jazzy) 이미지를 그대로 사용하고, WSLg 로 RViz 창을 띄운다.
+# 공식 MoveIt 2 (ROS 2 Jazzy) 이미지에 Gazebo 를 더한 이미지(docker/Dockerfile)를 쓰고, WSLg 로 Gazebo 와 RViz 창을 띄운다.
 services:
   sim:
-    image: moveit/moveit2:jazzy-release
+    build: ./docker
+    image: handrelay-sim
     container_name: handrelay
     init: true
     tty: true
@@ -11,6 +12,13 @@ services:
       DISPLAY: ${DISPLAY:-:0}
       QT_X11_NO_MITSHM: "1"
       ROS_DOMAIN_ID: "42"
+      PYTHONDONTWRITEBYTECODE: "1"  # 저장소 안에 root 소유의 __pycache__ 를 만들지 않는다
+      # 화면을 NVIDIA GPU 로 그린다. 없으면 CPU 로 그려서 시뮬레이션까지 느려진다
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+      GALLIUM_DRIVER: d3d12
+      MESA_D3D12_DEFAULT_ADAPTER_NAME: NVIDIA
+    devices:
+      - /dev/dxg
     ports:
       # Windows 에서 도는 손 추적기(tracker/hand_tracker.py)가 손 위치를 보내는 포트
       - "5005:5005/udp"
@@ -18,6 +26,7 @@ services:
       - "127.0.0.1:8800:8800"
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - /usr/lib/wsl:/usr/lib/wsl:ro
       - ./:/workspace
     working_dir: /workspace
     # 콘솔 서버가 시뮬레이터와 나머지 노드를 켜고 끈다.

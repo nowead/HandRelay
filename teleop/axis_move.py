@@ -5,9 +5,12 @@
   axis_move.py z -0.05             # 속도의 부호를 바꾸면 반대 방향
   axis_move.py x 0.05 --frame panda_link8 --seconds 1
 
+Gazebo 의 시계로 시각을 찍어야 하므로 끝에 --ros-args -p use_sim_time:=true 를 붙인다.
+
 시간이 지나면 명령을 더 보내지 않는다. 그러면 Servo 가 incoming_command_timeout 뒤에 팔을 세운다.
 """
 import argparse
+import sys
 
 import rclpy
 from geometry_msgs.msg import TwistStamped
@@ -23,7 +26,7 @@ def main():
     parser.add_argument("speed", type=float, help="m/s. 부호가 방향이다")
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--frame", default="panda_link0", help="속도를 어느 좌표계의 축으로 해석할지")
-    args = parser.parse_args()
+    args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
 
     rclpy.init()
     node = Node("axis_move")

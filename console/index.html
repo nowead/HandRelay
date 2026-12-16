@@ -55,9 +55,11 @@
       <div class="row"><i class="dot" id="handDot"></i>손 제어<small id="handText"></small>
         <button data-post="/api/hand/start" class="idle" id="handOn">켜기</button><button data-post="/api/hand/stop" class="idle" id="handOff">끄기</button></div>
       <div class="row"><i class="dot" id="camDot"></i>웹캠<small id="camText"></small><button id="cam">켜기</button></div>
-      <h2>로봇</h2>
+      <h2>로봇과 블록</h2>
       <div class="num">집게 x <b id="gx">–</b> y <b id="gy">–</b> z <b id="gz">–</b> m</div>
       <div class="row"><i class="dot" id="servoDot"></i><span id="servoText"></span><small></small><button data-post="/api/home" class="idle ready">처음 자세로</button></div>
+      <div class="row">집게<small id="fingers"></small><button data-post="/api/gripper/open" class="idle ready">열기</button><button data-post="/api/gripper/close" class="idle ready">닫기</button></div>
+      <div class="row"><i class="dot" id="blockDot"></i>블록<small id="blockText"></small><button data-post="/api/block/reset" class="idle ready">처음 자리로</button></div>
     </section>
 
     <section class="card">
@@ -72,12 +74,15 @@
         <button id="expBtn">실험 실행</button>
       </form>
       <p class="hint" id="expHint"></p>
+      <h2>집고 놓기</h2>
+      <div class="row"><button data-post="/api/pick" id="pickBtn">집고 놓기 실행</button></div>
+      <p class="hint" id="pickHint"></p>
     </section>
   </div>
 
   <section class="card">
     <h2>로그</h2>
-    <div class="tabs"><button data-log="sim">시뮬레이터</button><button data-log="hand">손 제어</button><button data-log="record">기록</button><button data-log="axis">한 축 이동</button></div>
+    <div class="tabs"><button data-log="sim">시뮬레이터</button><button data-log="hand">손 제어</button><button data-log="record">기록</button><button data-log="axis">한 축 이동</button><button data-log="pick">집고 놓기</button></div>
     <pre id="log" tabindex="0"></pre>
   </section>
 
@@ -123,6 +128,13 @@ function draw(s) {
   ["gx", "gy", "gz"].forEach((id, i) => text(id, s.gripper ? signed(s.gripper[i]) : "–"));
   dot("servoDot", !ready ? "" : s.servo && s.servo.code !== 0 ? "wait" : "on");
   text("servoText", !ready ? "Servo 준비 전" : s.servo && s.servo.code !== 0 ? "Servo: " + s.servo.message : "Servo 정상");
+
+  text("fingers", s.fingers === null ? "" : "손가락 사이 " + (s.fingers * 100).toFixed(1) + " cm");
+  dot("blockDot", s.in_goal ? "on" : "");
+  text("blockText", s.block ? (s.in_goal ? "목표 구역 안 · " : "") + s.block.map(signed).join(", ") + " m" : "");
+  $("pickBtn").disabled = !ready || !idle || s.hand_wanted;
+  text("pickHint", ready && s.hand_wanted ? "잠김: 손 제어가 켜져 있습니다. 손 제어를 끄세요." : "블록을 처음 자리로 돌린 뒤, 정해진 순서로 집어 목표 구역에 놓습니다.");
+  $("pickHint").classList.toggle("locked", ready && s.hand_wanted);
 
   text("rec", !s.recording ? "" : record.status === "starting" ? "○ 기록 준비 중 " + s.recording : "● 기록 중 " + s.recording + " · " + ago(record.since));
   text("busy", s.task ? "진행 중: " + s.task : "");

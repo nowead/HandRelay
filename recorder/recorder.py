@@ -7,8 +7,8 @@
   states.csv    /joint_states 메시지 하나가 한 줄. 같은 시각의 집게 자세(TF)를 함께 적는다.
 
 두 파일의 시간 기준은 같다.
-  stamp  메시지에 찍힌 시각 (초, 1970년 기준). 명령은 보낸 쪽이, 상태는 ros2_control 이 찍는다.
-  t      기록을 시작한 뒤 흐른 시간 (초)
+  stamp  메시지에 찍힌 시각 (초). Gazebo 가 켜진 뒤 흐른 시뮬레이션 시간이다.
+  t      첫 메시지부터 흐른 시간 (초)
 위치는 m, 자세는 쿼터니언, 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
 """
 import collections
@@ -50,7 +50,7 @@ class Recorder(Node):
         self.states_file, self.states = self.open_csv("states.csv")
         self.commands.writerow(["stamp", "t", "frame_id", "vx", "vy", "vz", "wx", "wy", "wz"])
 
-        self.start = self.get_clock().now()
+        self.start = None  # 첫 메시지의 시각. 시뮬레이션 시계는 /clock 을 받기 전에 0 이라 지금 시각을 쓸 수 없다
         self.joint_names = None
         self.pending = collections.deque()  # 집게 자세를 아직 못 찾은 관절 상태
         self.command_count = 0
@@ -74,6 +74,8 @@ class Recorder(Node):
 
     def times(self, stamp):
         """(메시지 시각, 기록 시작부터 흐른 시간) 을 문자열로 돌려준다."""
+        if self.start is None:
+            self.start = Time.from_msg(stamp)
         elapsed = (Time.from_msg(stamp) - self.start).nanoseconds / 1e9
         return f"{stamp.sec}.{stamp.nanosec:09d}", f"{elapsed:.6f}"
 

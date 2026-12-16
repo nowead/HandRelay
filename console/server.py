@@ -10,6 +10,9 @@
   /api/record/start  기록 시작 {"name": "z_plus"}     /api/record/stop  기록 끝
   /api/experiment    처음 자세 -> 기록 -> 한 축 이동 -> 기록 끝
                      {"axis": "y", "speed": 0.05, "seconds": 2, "frame": "panda_link0"}
+  /api/pick          처음 자세 -> 블록을 집어 목표 구역에 놓고 성공을 판정한다 (sim/pick_place.py)
+  /api/gripper/open  집게 열기                        /api/gripper/close  집게 닫기
+  /api/block/reset   블록을 처음 자리로
   /api/home          처음 자세로                      /api/stop         팔을 멈추고 기록을 끝낸다
   /api/tracker       손 추적기(Windows)가 상태를 알리고 웹캠을 켤지 묻는다
 GET /api/state 는 지금 상태, /api/events 는 상태의 연속(SSE), /api/log?name=hand 는 로그의 끝부분이다.
@@ -19,6 +22,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,16 +31,23 @@ from urllib.parse import parse_qs, urlparse
 
 import rclpy
 from builtin_interfaces.msg import Duration
+from control_msgs.action import GripperCommand
+from geometry_msgs.msg import PoseStamped
 from moveit_msgs.msg import ServoStatus
 from moveit_msgs.srv import ServoCommandType
+from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
+from ros_gz_interfaces.srv import SetEntityPose
 from sensor_msgs.msg import JointState
 from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "sim"))
+from pick_place import CLOSED, GRIP_FORCE, OPEN, block_reset_request, in_goal  # noqa: E402
+
 RECORDS = ROOT / "records"
 HAND_FILE = ROOT / "teleop" / "hand_teleop.py"
 PORT = 8800
@@ -44,6 +55,8 @@ SETTLE = 1.0  # 명령이 끊긴 뒤 이만큼 더 기록해서 팔이 멈추는
 
 HOME = dict(zip([f"panda_joint{i}" for i in range(1, 8)], [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]))
 HOME_SECONDS = 3
+# 명령에 찍는 시각은 Gazebo 의 시계를 따라야 한다. 컴퓨터 시계로 찍으면 Servo 가 명령이 끊긴 것을 알아채지 못한다.
+SIM_TIME = ["--ros-args", "-p", "use_sim_time:=true"]
 CHILD_ENV = {
     **os.environ,
     "PYTHONUNBUFFERED": "1",
@@ -63,8 +76,9 @@ class Cancelled(Exception):
 class Program:
     """켜고 끌 수 있는 프로그램 하나. 자식 프로세스까지 한 묶음으로 다룬다."""
 
-    def __init__(self, name, command, long_running):
+    def __init__(self, name, command, long_running, ros_args=()):
         self.command = command
+        self.ros_args = ros_args
         self.long_running = long_running  # 스스로 끝나면 안 되는 프로그램인가
         self.log = Path(f"/tmp/{name}.log")
         self.log.touch()
@@ -79,7 +93,7 @@ class Program:
         self.stop()
         with open(self.log, "w") as log:
             self.proc = subprocess.Popen(
-                [*self.command, *args], stdout=log, stderr=log, env=CHILD_ENV, start_new_session=True
+                [*self.command, *args, *self.ros_args], stdout=log, stderr=log, env=CHILD_ENV, start_new_session=True
             )
         self.since = time.time()
 
@@ -117,11 +131,14 @@ class Program:
 class Console(Node):
     def __init__(self):
         super().__init__("console")
-        self.sim = Program("sim", ["ros2", "launch", "moveit_servo", "demo_ros_api.launch.py"], True)
-        self.hand = Program("hand", ["python3", str(HAND_FILE)], True)
-        self.recorder = Program("record", ["python3", str(ROOT / "recorder" / "recorder.py")], False)
-        self.axis = Program("axis", ["python3", str(ROOT / "teleop" / "axis_move.py")], False)
-        self.programs = {"sim": self.sim, "hand": self.hand, "record": self.recorder, "axis": self.axis}
+        self.sim = Program("sim", ["ros2", "launch", str(ROOT / "sim" / "sim.launch.py")], True)
+        self.hand = Program("hand", ["python3", str(HAND_FILE)], True, SIM_TIME)
+        self.recorder = Program("record", ["python3", str(ROOT / "recorder" / "recorder.py")], False, SIM_TIME)
+        self.axis = Program("axis", ["python3", str(ROOT / "teleop" / "axis_move.py")], False, SIM_TIME)
+        self.pick = Program("pick", ["python3", str(ROOT / "sim" / "pick_place.py")], False, SIM_TIME)
+        self.programs = {
+            "sim": self.sim, "hand": self.hand, "record": self.recorder, "axis": self.axis, "pick": self.pick
+        }
 
         self.lock = threading.Lock()  # 버튼 요청은 한 번에 하나씩 처리한다
         self.task = None  # 진행 중인 긴 작업의 이름
@@ -140,12 +157,16 @@ class Console(Node):
         self.joints = {}
         self.joints_seen = 0.0
         self.servo = None
+        self.block = None
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_subscription(JointState, "/joint_states", self.on_joints, 10)
         self.create_subscription(ServoStatus, "/servo_node/status", self.on_servo, 10)
+        self.create_subscription(PoseStamped, "/model/block/pose", self.on_block, 10)
         self.trajectory = self.create_publisher(JointTrajectory, "/panda_arm_controller/joint_trajectory", 10)
         self.servo_client = self.create_client(ServoCommandType, "/servo_node/switch_command_type")
+        self.gripper_client = ActionClient(self, GripperCommand, "/panda_hand_controller/gripper_cmd")
+        self.block_client = self.create_client(SetEntityPose, "/world/cell/set_pose")
         self.create_timer(1.0, self.watch_hand_file)
         self.sim.start()
 
@@ -158,8 +179,17 @@ class Console(Node):
     def on_servo(self, msg):
         self.servo = {"code": msg.code, "message": msg.message}
 
+    def on_block(self, msg):
+        p = msg.pose.position
+        self.block = [p.x, p.y, p.z]
+
     def sim_ready(self):
-        return self.sim.running and time.monotonic() - self.joints_seen < 1.0 and self.servo_client.service_is_ready()
+        return (
+            self.sim.running
+            and time.monotonic() - self.joints_seen < 1.0
+            and self.servo_client.service_is_ready()
+            and self.gripper_client.server_is_ready()  # 제어기 가운데 마지막에 켜진다
+        )
 
     def gripper(self):
         try:
@@ -252,6 +282,8 @@ class Console(Node):
         self.recorder.stop()
         self.sim.stop()
         self.servo = None
+        self.block = None
+        self.tf_buffer.clear()  # 시뮬레이션 시계가 0 으로 돌아가므로, 남겨 두면 예전 자세가 더 새것으로 보인다
         self.sim.start()
         if self.hand_wanted:
             self.start_hand()  # Servo 가 뜰 때까지 스스로 기다린다
@@ -276,6 +308,16 @@ class Console(Node):
                 time.sleep(SETTLE)
                 self.recorder.stop()
 
+    def pick_task(self):
+        try:
+            self.go_home()
+            self.pick.start()
+            self.wait(lambda: not self.pick.running, 60, "집고 놓기가 끝나지 않았습니다.")
+            if self.pick.state()["status"] == "failed":
+                raise RuntimeError(self.pick.tail().splitlines()[-1].split("실패: ", 1)[-1])
+        finally:
+            self.pick.stop()
+
     def start_recorder(self, name):
         self.record_name = name
         self.recorder.start(str(RECORDS / name))
@@ -290,6 +332,10 @@ class Console(Node):
     def need_sim(self):
         if not self.sim_ready():
             raise Refused("시뮬레이터가 아직 준비되지 않았습니다.")
+
+    def need_hand_off(self):
+        if self.hand_wanted:
+            raise Refused("손 제어를 끈 뒤에 실행할 수 있습니다.")
 
     def need_idle(self):
         if self.task:
@@ -341,8 +387,7 @@ class Console(Node):
     def api_experiment(self, body):
         self.need_idle()
         self.need_sim()
-        if self.hand_wanted:
-            raise Refused("손 제어를 끈 뒤에 실행할 수 있습니다.")
+        self.need_hand_off()
         if self.recorder.running:
             raise Refused("기록을 끝낸 뒤에 실행할 수 있습니다.")
         axis, frame = body.get("axis"), body.get("frame", "panda_link0")
@@ -361,6 +406,30 @@ class Console(Node):
         args = [axis, f"{speed:.4f}", "--seconds", f"{seconds:.3f}", "--frame", frame]
         self.run_task(f"한 축 실험 {name}", lambda: self.experiment_task(name, args))
 
+    def api_pick(self, body):
+        self.need_idle()
+        self.need_sim()
+        self.need_hand_off()
+        self.run_task("집고 놓기", self.pick_task)
+
+    def api_gripper_open(self, body):
+        self.move_gripper(OPEN)
+
+    def api_gripper_close(self, body):
+        self.move_gripper(CLOSED)
+
+    def move_gripper(self, position):
+        self.need_idle()
+        self.need_sim()
+        goal = GripperCommand.Goal()
+        goal.command.position, goal.command.max_effort = position, GRIP_FORCE
+        self.gripper_client.send_goal_async(goal)
+
+    def api_block_reset(self, body):
+        self.need_idle()
+        self.need_sim()
+        self.block_client.call_async(block_reset_request())
+
     def api_home(self, body):
         self.need_sim()
         self.run_task("처음 자세로", self.home_task)
@@ -369,6 +438,7 @@ class Console(Node):
         self.cancel.set()
         self.hand_off()
         self.axis.stop()
+        self.pick.stop()
         if self.task:
             self.task_thread.join(timeout=20)
             self.hand_off()  # 중단되기 직전에 작업이 손 제어를 다시 켰을 수 있다
@@ -404,6 +474,9 @@ class Console(Node):
                 **{key: self.tracker.get(key) for key in ("open", "hand", "fps", "error")},
             },
             "gripper": self.gripper() if ready else None,
+            "fingers": 2 * self.joints["panda_finger_joint1"] if ready else None,
+            "block": self.block if ready else None,
+            "in_goal": bool(ready and self.block and in_goal(self.block)),
             "servo": self.servo if ready else None,
             "recording": self.record_name if self.recorder.running else None,
             "records": self.records(),
@@ -499,6 +572,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/record/start": console.api_record_start,
             "/api/record/stop": console.api_record_stop,
             "/api/experiment": console.api_experiment,
+            "/api/pick": console.api_pick,
+            "/api/gripper/open": console.api_gripper_open,
+            "/api/gripper/close": console.api_gripper_close,
+            "/api/block/reset": console.api_block_reset,
             "/api/home": console.api_home,
             "/api/stop": console.api_stop,
         }.get(self.path)

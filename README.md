@@ -2,22 +2,23 @@
 
 웹캠 손 추적으로 가상 로봇팔을 조종해 블록을 옮기고, 손 추적이 끊기는 상황을 재현하는 프로젝트.
 
-## 현재 단계: 손 또는 키보드로 로봇팔 움직이기
+## 현재 단계: Gazebo 에서 블록을 집어 옮기기
 
-공식 MoveIt Servo 예제 `demo_ros_api.launch.py` 를 그대로 실행하고, 그 입력 토픽에 손 추적 결과를 보낸다.
-Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시뮬레이터는 아직 없다.
+Gazebo 안의 Panda 로봇팔을 손, 키보드, 정해진 명령으로 움직인다. 입력은 모두 MoveIt Servo 를 거친다.
+블록은 손가락의 마찰로 집는다. 지금은 정해진 순서로 집어 목표 구역에 놓는 것까지 되고, 손으로 집는 것은 다음 단계다.
 
 | 항목 | 선택 | 이유 |
 |---|---|---|
-| 실행 방식 | Docker (`moveit/moveit2:jazzy-release`) | 호스트가 Ubuntu 20.04 라 최신 ROS 2 를 직접 설치할 수 없음 |
+| 실행 방식 | Docker (`moveit/moveit2:jazzy-release` + Gazebo, `docker/Dockerfile`) | 호스트가 Ubuntu 20.04 라 최신 ROS 2 를 직접 설치할 수 없음 |
 | ROS / MoveIt | ROS 2 Jazzy, moveit_servo 2.12.4 | 2029년까지 지원되는 LTS, 현행 Servo API |
-| 화면 | WSLg (X11 소켓 마운트) | 별도 X 서버 없이 RViz 창이 Windows 에 뜸 |
+| 물리 시뮬레이터 | Gazebo Harmonic + gz_ros2_control | 기존 제어기와 토픽을 그대로 쓴다 |
+| 화면 | WSLg (X11 소켓 마운트), NVIDIA GPU | 별도 X 서버 없이 Gazebo 와 RViz 창이 Windows 에 뜸. GPU 없이 그리면 시뮬레이션이 느려짐 |
 | 손 추적 | Windows 의 Python + MediaPipe, 결과는 UDP 로 전송 | WSL 에는 웹캠이 잡히지 않음 |
 
 ## 실행
 
-저장소 루트(WSL)에서 한 번 실행하면 시뮬레이터(RViz 창)와 손 추적기가 켜지고 브라우저에 콘솔이 열린다.
-그다음은 콘솔(http://localhost:8800)의 버튼으로 한다. 터미널은 닫아도 된다.
+저장소 루트(WSL)에서 한 번 실행하면 시뮬레이터(Gazebo 와 RViz 창)와 손 추적기가 켜지고 브라우저에 콘솔이 열린다.
+그다음은 콘솔(http://localhost:8800)의 버튼으로 한다. 터미널은 닫아도 된다. 처음 한 번은 이미지를 만드느라 오래 걸린다.
 
 ```bash
 ./scripts/up.sh      # 켜기. 이미 켜져 있으면 그대로 둔다
@@ -28,15 +29,18 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 
 | 버튼 | 하는 일 |
 |---|---|
-| 시뮬레이터 다시 켜기 / 끄기 | 다시 켜면 로봇이 초기 자세에서 새로 시작한다. 둘 다 기록 중이면 기록을 끝내고, 끄면 손 제어도 꺼진다 |
+| 시뮬레이터 다시 켜기 / 끄기 | 다시 켜면 로봇과 블록이 처음 상태에서 새로 시작한다. 둘 다 기록 중이면 기록을 끝내고, 끄면 손 제어도 꺼진다 |
 | 손 제어 켜기 / 끄기 | 손 위치를 Servo 명령으로 바꾸는 노드와 웹캠을 함께 켜고 끈다 |
 | 웹캠 켜기 / 끄기 | 웹캠만 켜고 끈다. 영상 창에서 `q` 를 눌러도 꺼진다 |
 | 처음 자세로 | 팔을 초기 자세로 되돌린다. 특이점이나 관절 한계에서 멈췄을 때 쓴다. 켜져 있던 손 제어는 도착한 뒤 다시 켜진다 |
+| 집게 열기 / 닫기 | 손 제어 중에도 쓸 수 있다 |
+| 블록 처음 자리로 | 블록을 처음 자리에 되돌린다. 블록이 목표 구역 안에 놓여 있으면 초록 점이 켜진다 |
+| 집고 놓기 실행 | [집고 놓기](#집고-놓기) 참고 |
 | 기록 시작 / 끝 | [기록](#기록) 참고 |
 | 실험 실행 | 처음 자세 → 기록 시작 → 한 축 이동 → 기록 끝을 한 번에 한다 |
-| 팔 멈추기 | 손 제어, 한 축 이동, 처음 자세로 가는 동작을 끈다. 기록 중이면 1초 뒤 기록도 끝낸다. 시뮬레이터는 켜 둔다 |
+| 팔 멈추기 | 손 제어, 한 축 이동, 집고 놓기, 처음 자세로 가는 동작을 끈다. 집게는 그대로 둔다. 기록 중이면 1초 뒤 기록도 끝낸다. 시뮬레이터는 켜 둔다 |
 
-- 손 제어와 한 축 실험은 같은 토픽으로 명령을 보내므로 동시에 켜지지 않는다.
+- 손 제어, 한 축 실험, 집고 놓기는 같은 토픽으로 명령을 보내므로 동시에 켜지지 않는다.
 - `teleop/hand_teleop.py` 를 저장하면 켜져 있던 손 제어가 새 코드로 다시 켜진다. 기록 중이면 기록이 끝난 뒤에 켜진다.
 - 손 추적기(`tracker/`)나 콘솔 서버(`console/server.py`)를 고쳤을 때는 `down.sh` 뒤에 `up.sh` 를 실행한다.
 - 버튼과 같은 일을 터미널에서도 할 수 있다: `curl -X POST localhost:8800/api/home`. 주소 목록은 `console/server.py` 맨 위에 있다.
@@ -63,7 +67,7 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 | 위 / 아래 | +z / −z |
 | 카메라 쪽으로 / 멀리 | +x / −x |
 
-- 손이 화면에서 사라지면 노드가 명령을 멈추고, 0.1초 뒤 Servo 가 팔을 세운다. 손이 다시 보이면 그 자리에서 이어진다.
+- 손이 화면에서 사라지면 노드가 명령을 멈추고, Servo 가 팔을 세운다. 손을 놓친 뒤 완전히 멈출 때까지 약 0.4초 걸린다. 손이 다시 보이면 그 자리에서 이어진다.
 - 그래서 손을 화면 밖으로 뺐다가 다른 위치에서 다시 넣으면 마우스를 들어 옮기듯 작업 범위를 옮길 수 있다.
 - 앞뒤 이동은 화면에 보이는 손 크기로 추정하므로 좌우·상하보다 부정확하다.
 
@@ -98,6 +102,29 @@ Panda 로봇팔 + mock ros2_control 하드웨어 + RViz 구성이고, 물리 시
 | `Q` | 종료 (대문자) |
 
 키를 누르고 있는 동안만 움직인다. 0.1초 넘게 명령이 끊기면 Servo 가 팔을 세운다.
+
+## 집고 놓기
+
+콘솔의 "집고 놓기 실행" 은 팔을 처음 자세로 보낸 뒤 `sim/pick_place.py` 를 실행한다.
+블록을 처음 자리에 놓고, 위에서 내려가 집고, 15 cm 들어, 목표 구역에 내려놓고 물러난다.
+Gazebo 가 알려 주는 블록 위치로 판정한다: 블록 중심이 목표 구역(한 변 12 cm) 안에 있고 1초 동안 움직이지 않으면 성공이다.
+
+| 파일 | 내용 |
+|---|---|
+| `sim/cell.sdf` | 작업대: 바닥, 블록(5 cm, 0.1 kg), 목표 구역 |
+| `sim/model.py` | MoveIt 의 Panda 모델에 질량, 관성, 손가락 충돌 모양을 더한다 |
+| `sim/controllers.yaml` | 팔과 집게 제어기 |
+| `sim/sim.launch.py` | Gazebo, Servo, RViz 를 함께 켠다 |
+| `sim/gui.config` | Gazebo 화면 구성과 카메라 위치 |
+| `sim/pick_place.py` | 집고 놓는 순서와 판정 |
+
+위치는 `panda_link0` 기준이다. 블록은 (0.50, +0.15), 목표 구역은 (0.50, −0.15) 에 있다.
+블록의 마찰 계수는 `sim/cell.sdf` 의 `<mu>` 와 `<mu2>` 다. 고친 뒤 시뮬레이터를 다시 켠다.
+
+### 시계
+
+모든 노드는 Gazebo 의 시계(`/clock`)를 쓴다. 노드를 직접 실행할 때는 `--ros-args -p use_sim_time:=true` 를 붙인다.
+빠뜨리면 명령에 컴퓨터 시각이 찍혀, Servo 가 명령이 끊긴 것을 알아채지 못하고 **팔이 계속 움직인다.**
 
 ## 터미널에서 확인하기
 
@@ -147,9 +174,9 @@ ros2 topic echo /joint_states --once
 기록 없이 명령만 보내려면 다음과 같이 한다.
 
 ```bash
-./scripts/shell.sh python3 teleop/axis_move.py z 0.1      # panda_link0 의 +z 로 0.1 m/s, 2초
-./scripts/shell.sh python3 teleop/axis_move.py z -0.1     # 속도의 부호를 바꾸면 반대 방향
-./scripts/shell.sh python3 teleop/axis_move.py x 0.1 --frame panda_link8 --seconds 1
+./scripts/shell.sh python3 teleop/axis_move.py z 0.1 --ros-args -p use_sim_time:=true   # panda_link0 의 +z 로 0.1 m/s, 2초
+./scripts/shell.sh python3 teleop/axis_move.py z -0.1 --ros-args -p use_sim_time:=true  # 속도의 부호를 바꾸면 반대 방향
+./scripts/shell.sh python3 teleop/axis_move.py x 0.1 --frame panda_link8 --seconds 1 --ros-args -p use_sim_time:=true
 ```
 
 `teleop/axis_move.py` 가 Servo 를 트위스트 입력 모드로 바꾼 뒤 `TwistStamped` 를 50 Hz 로 보내고,
@@ -159,11 +186,11 @@ ros2 topic echo /joint_states --once
 # Servo 를 트위스트 입력 모드로 전환 (0=관절 조그, 1=트위스트, 2=자세)
 ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType "{command_type: 1}"
 
-ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/TwistStamped \
+ros2 topic pub --use-sim-time -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/TwistStamped \
   "{header: {stamp: now, frame_id: panda_link0}, twist: {linear: {z: 0.1}}}"
 ```
 
-- `stamp: now` 는 필수다. 0.1초보다 오래된 명령은 Servo 가 버린다.
+- `stamp: now` 와 `--use-sim-time` 은 필수다. 0.1초보다 오래된 명령은 Servo 가 버린다.
 - 속도 단위는 m/s 다 (`command_in_type: speed_units`).
 
 **순서**: 실행하기 전에 집게가 어느 방향으로 얼마나 갈지 적어 두고, 실행한 뒤 기록 목록의 "집게 변화" 와 비교한다.
@@ -196,10 +223,10 @@ ros2 topic pub -r 50 -t 100 /servo_node/delta_twist_cmds geometry_msgs/msg/Twist
 | `commands.csv` | Servo 가 받은 트위스트 명령 하나 (`/servo_node/delta_twist_cmds`) | `stamp, t, frame_id, vx, vy, vz, wx, wy, wz` |
 | `states.csv` | 관절 상태 하나 (`/joint_states`, 100 Hz) 와 같은 시각의 집게 자세 (TF) | `stamp, t, x, y, z, qx, qy, qz, qw, <관절 이름들>` |
 
-- `stamp` 는 메시지에 찍힌 시각(초, 1970년 기준)이고 `t` 는 기록을 시작한 뒤 흐른 시간(초)이다. 두 파일의 시간 기준이 같아서 명령과 움직임의 시점을 바로 비교할 수 있다.
+- `stamp` 는 메시지에 찍힌 시각(Gazebo 가 켜진 뒤 흐른 시간, 초)이고 `t` 는 첫 메시지부터 흐른 시간(초)이다. 두 파일의 시간 기준이 같아서 명령과 움직임의 시점을 바로 비교할 수 있다.
 - 집게 자세는 `panda_link0` 에서 본 `panda_hand` 다. 위치는 m, 자세는 쿼터니언. 오른손 좌표계이고 x 앞, y 왼쪽, z 위.
 - 관절은 rad (손가락은 m), 속도는 m/s 와 rad/s.
-- 다른 좌표계를 기록하려면 `./scripts/shell.sh python3 recorder/recorder.py records/이름 --ros-args -p ee_frame:=panda_link8` (종료는 Ctrl-C)
+- 다른 좌표계를 기록하려면 `./scripts/shell.sh python3 recorder/recorder.py records/이름 --ros-args -p use_sim_time:=true -p ee_frame:=panda_link8` (종료는 Ctrl-C)
 
 ## Unreal 재생
 
@@ -236,6 +263,5 @@ Windows 에 Unreal Engine 5.8 과 Visual Studio 2022 (C++ 게임 개발) 가 있
 ## 다음 단계
 
 - 실제 손으로 감도(`gain`, `depth_gain`, `kp`) 맞추기
-- 집게 개폐: 이 데모는 `panda_hand_controller` 를 띄우지 않아 손가락이 움직이지 않는다
-- 블록을 집으려면 물리 시뮬레이터가 필요하다
+- 손으로 블록 집기: 손을 작업대 평면에 맞추고, 엄지와 검지로 집게를 여닫는다
 - 손 추적 끊김 재현: 입력이 끊겼을 때의 Servo 동작(`incoming_command_timeout`) 관찰
