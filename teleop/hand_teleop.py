@@ -8,7 +8,12 @@
   W / S 키             -> 손끝 +z / -z. 누르고 있는 동안만 일정한 속도로.
                           블록을 집는 높이보다 아래로는 내려가지 않는다
   엄지와 검지를 모으면 -> 집게 닫기. 벌리면 열기
-손이 안 보이면 명령을 보내지 않는다. 그러면 Servo 가 incoming_command_timeout 뒤에 팔을 세운다. 집게는 그대로 둔다.
+
+상태는 둘이다. 처음에는 대기다.
+  대기 -> 조종  손이 보일 때 Space 를 누르면. 그때의 손 위치가 새 기준점이 된다
+  조종 -> 대기  손이 hand_timeout 동안 안 보이거나(hand_lost) 한 프레임에 멀리 튀면(hand_jumped)
+대기 중에는 명령을 보내지 않으므로 Servo 가 팔을 세운다. 집게는 그대로 둔다.
+상태가 바뀔 때마다 /handrelay/events 에 "resume" 또는 "stop <이유>" 를 보내고, 추적기에는 패킷마다 지금 상태를 답한다.
 """
 import json
 import math
@@ -25,13 +30,14 @@ from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
 from pick_place import CLOSED, GRASP_Z, GRIP_FORCE, OPEN  # noqa: E402
 
 RATE_HZ = 50.0
-# 한 프레임 사이에 손이 이보다 멀리(화면 너비 단위) 옮겨졌으면 다른 손을 잡은 것으로 보고 이동량을 버린다.
+# 한 프레임 사이에 손이 이보다 멀리(화면 너비 단위) 옮겨졌으면 다른 손을 잡은 것으로 보고 멈춘다.
 JUMP = 0.15
 
 
@@ -48,7 +54,7 @@ class HandTeleop(Node):
         self.kp = param("kp", 4.0)  # 남은 거리를 따라잡는 빠르기 (1/s)
         self.max_speed = param("max_speed", 0.25)  # 평면 안에서의 손끝 속도 상한 (m/s)
         self.max_lag = param("max_lag", 0.10)  # 밀려 있을 수 있는 거리 상한 (m)
-        self.hand_timeout = param("hand_timeout", 0.2)  # 이 시간 동안 손 소식이 없으면 놓친 것으로 본다 (s)
+        self.hand_timeout = param("hand_timeout", 0.2)  # 이 시간 동안 손이 안 보이면 놓친 것으로 보고 멈춘다 (s)
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("0.0.0.0", param("port", 5005)))
@@ -56,20 +62,23 @@ class HandTeleop(Node):
 
         self.last_seq = 0
         self.last_packet_time = 0.0
-        self.last_hand_time = None  # 마지막으로 손이 보인 시각. None 이면 손이 없다.
+        self.last_hand_time = None  # 마지막으로 손이 보인 시각
         self.prev = None  # 직전 (x, y)
         self.remaining = [0.0, 0.0]  # 손끝이 x, y 로 아직 가야 할 거리 (m)
         self.height = 0  # 높이 키. 1 위, -1 아래
-        self.closed = None  # 집게에 마지막으로 보낸 명령. None 이면 아직 없다
-        self.tracking = False
+        self.closed = None  # 재개한 뒤 집게에 마지막으로 보낸 명령. None 이면 아직 없다
+        self.active = False  # 조종 중인가. 아니면 대기
+        self.reason = None  # 마지막으로 멈춘 이유
+        self.space = False  # 직전 패킷에서 Space 가 눌려 있었는가
 
         self.pub = self.create_publisher(TwistStamped, "/servo_node/delta_twist_cmds", 10)
+        self.events = self.create_publisher(String, "/handrelay/events", 10)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.gripper = ActionClient(self, GripperCommand, "/panda_hand_controller/gripper_cmd")
         self.switch_to_twist()
         self.create_timer(1.0 / RATE_HZ, self.tick)
-        self.get_logger().info("손 위치를 기다리는 중")
+        self.get_logger().info("대기: 손을 보이고 Space 를 누르면 시작한다")
 
     def switch_to_twist(self):
         client = self.create_client(ServoCommandType, "/servo_node/switch_command_type")
@@ -81,15 +90,16 @@ class HandTeleop(Node):
             raise RuntimeError("Servo 를 트위스트 입력 모드로 바꾸지 못했다")
 
     def read_packets(self):
-        """도착해 있는 패킷을 모두 읽어 손 이동량을 remaining 에 더한다."""
+        """도착해 있는 패킷을 모두 처리하고, 보낸 쪽에 지금 상태를 답한다."""
         while True:
             try:
-                data, _ = self.sock.recvfrom(1024)
+                data, sender = self.sock.recvfrom(1024)
             except BlockingIOError:
                 return
             try:
                 packet = json.loads(data)
                 seq = int(packet["seq"])
+                space = bool(packet["space"])
                 hand = None
                 if packet["hand"]:
                     hand = (float(packet["x"]), float(packet["y"]))
@@ -103,32 +113,61 @@ class HandTeleop(Node):
                 continue
             self.last_seq, self.last_packet_time = seq, now
 
-            if hand is None:
-                self.last_hand_time = None
-                self.prev = None
-                continue
-            self.last_hand_time = now
-            self.height = height
-            self.follow_pinch(pinch)
-            if self.prev is not None:
-                dx, dy = hand[0] - self.prev[0], hand[1] - self.prev[1]
-                if math.hypot(dx, dy) < JUMP:
-                    self.remaining[0] -= self.gain * dy
-                    self.remaining[1] -= self.gain * dx
-                    lag = math.hypot(*self.remaining)
-                    if lag > self.max_lag:
-                        self.remaining = [r * self.max_lag / lag for r in self.remaining]
-            self.prev = hand
+            pressed = space and not self.space  # 누르고 있는 것은 치지 않는다
+            self.space = space
+            self.height = 0
+            if hand is not None:
+                self.last_hand_time = now
+                if self.active:
+                    self.follow(hand, pinch, height)
+                elif pressed:
+                    self.resume()
+                self.prev = hand
+            state = {"active": self.active, "reason": self.reason, "gripper": self.closed is not None}
+            self.sock.sendto(json.dumps(state).encode(), sender)
+
+    def resume(self):
+        """지금 손 위치를 새 기준점으로 삼아 조종을 시작한다."""
+        self.active = True
+        self.remaining = [0.0, 0.0]
+        self.closed = None
+        self.publish_event("resume")
+
+    def stop(self, reason):
+        """명령을 끊고 재개 키를 기다린다. Servo 가 0.1초 뒤 팔을 세운다."""
+        self.active = False
+        self.reason = reason
+        self.publish_event(f"stop {reason}")
+
+    def publish_event(self, event):
+        self.events.publish(String(data=event))
+        self.get_logger().info(event)
+
+    def follow(self, hand, pinch, height):
+        dx, dy = hand[0] - self.prev[0], hand[1] - self.prev[1]
+        if math.hypot(dx, dy) > JUMP:
+            self.stop("hand_jumped")
+            return
+        self.height = height
+        self.follow_pinch(pinch)
+        self.remaining[0] -= self.gain * dy
+        self.remaining[1] -= self.gain * dx
+        lag = math.hypot(*self.remaining)
+        if lag > self.max_lag:
+            self.remaining = [r * self.max_lag / lag for r in self.remaining]
 
     def follow_pinch(self, pinch):
-        """손가락을 모으면 집게를 닫고 벌리면 연다. 상태가 바뀔 때만 명령을 보낸다."""
+        """손가락을 모으면 집게를 닫고 벌리면 연다. 상태가 바뀔 때만 명령을 보낸다.
+
+        재개한 뒤에는 손가락을 한 번 모아야 여는 명령이 나간다. 손을 벌린 채 재개해도 들고 있던 블록을 떨어뜨리지 않는다.
+        """
         if pinch < self.pinch_close:
             closed = True
         elif pinch > self.pinch_open:
             closed = False
         else:
             return
-        if closed == self.closed or not self.gripper.server_is_ready():
+        if closed == self.closed or (self.closed is None and not closed) or not self.gripper.server_is_ready():
             return
         self.closed = closed
         goal = GripperCommand.Goal()
@@ -149,14 +188,9 @@ class HandTeleop(Node):
 
     def tick(self):
         self.read_packets()
-        seen = self.last_hand_time is not None and time.monotonic() - self.last_hand_time < self.hand_timeout
-        if seen != self.tracking:
-            self.tracking = seen
-            self.get_logger().info("손 추적 시작" if seen else "손을 놓침: 명령을 멈춘다")
-        if not seen:
-            # 손이 다시 보이면 그 자리에서 새로 시작한다.
-            self.prev = None
-            self.remaining = [0.0, 0.0]
+        if self.active and time.monotonic() - self.last_hand_time > self.hand_timeout:
+            self.stop("hand_lost")
+        if not self.active:
             return
 
         velocity = [self.kp * r for r in self.remaining]

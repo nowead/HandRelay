@@ -116,8 +116,9 @@ function draw(s) {
 
   text("simOn", sim.status === "off" ? "켜기" : "다시 켜기"); $("simOff").hidden = sim.status === "off";
 
-  dot("handDot", { on: "on", failed: "bad" }[hand.status] || "");
-  text("handText", s.hand_changed ? "코드가 바뀜. 하던 일이 끝나면 다시 켬" : hand.status === "on" ? ago(hand.since) : hand.status === "failed" ? "멈춤 (코드 " + hand.code + ")" : "꺼짐");
+  const active = s.hand_event === "resume", waiting = { "stop hand_lost": "손을 놓쳐 멈춤", "stop hand_jumped": "손 위치가 튀어 멈춤" }[s.hand_event] || "대기";
+  dot("handDot", { on: active ? "on" : "wait", failed: "bad" }[hand.status] || "");
+  text("handText", s.hand_changed ? "코드가 바뀜. 하던 일이 끝나면 다시 켬" : hand.status === "on" ? active ? "조종 중" : waiting + ". 영상 창에서 Space" : hand.status === "failed" ? "멈춤 (코드 " + hand.code + ")" : "꺼짐");
   $("handOn").hidden = hand.status === "on"; $("handOff").hidden = !s.hand_wanted;
   $("handOn").textContent = hand.status === "failed" ? "다시 켜기" : "켜기";
 

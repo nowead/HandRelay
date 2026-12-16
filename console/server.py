@@ -41,6 +41,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from ros_gz_interfaces.srv import SetEntityPose
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -146,6 +147,7 @@ class Console(Node):
         self.cancel = threading.Event()
         self.error = None
         self.hand_wanted = False  # 사용자가 손 제어를 켜 두었는가. 오류로 죽어도 유지된다
+        self.hand_event = None  # 손 제어의 마지막 사건: resume 또는 stop <이유>. 켜면 대기에서 시작한다
         self.hand_mtime = HAND_FILE.stat().st_mtime
         self.record_name = None
         self.record_cache = {}
@@ -163,6 +165,7 @@ class Console(Node):
         self.create_subscription(JointState, "/joint_states", self.on_joints, 10)
         self.create_subscription(ServoStatus, "/servo_node/status", self.on_servo, 10)
         self.create_subscription(PoseStamped, "/model/block/pose", self.on_block, 10)
+        self.create_subscription(String, "/handrelay/events", self.on_hand_event, 10)
         self.trajectory = self.create_publisher(JointTrajectory, "/panda_arm_controller/joint_trajectory", 10)
         self.servo_client = self.create_client(ServoCommandType, "/servo_node/switch_command_type")
         self.gripper_client = ActionClient(self, GripperCommand, "/panda_hand_controller/gripper_cmd")
@@ -182,6 +185,9 @@ class Console(Node):
     def on_block(self, msg):
         p = msg.pose.position
         self.block = [p.x, p.y, p.z]
+
+    def on_hand_event(self, msg):
+        self.hand_event = msg.data
 
     def sim_ready(self):
         return (
@@ -245,6 +251,7 @@ class Console(Node):
 
     def start_hand(self):
         self.hand_mtime = HAND_FILE.stat().st_mtime
+        self.hand_event = None
         self.hand.start()
 
     def move_joints(self, positions, seconds):
@@ -467,6 +474,7 @@ class Console(Node):
             "task": self.task,
             "error": self.error,
             "hand_wanted": self.hand_wanted,
+            "hand_event": self.hand_event,
             "hand_changed": self.hand_changed(),
             "camera": {
                 "wanted": self.camera,
