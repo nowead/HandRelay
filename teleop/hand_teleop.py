@@ -36,6 +36,8 @@ from pick_place import CLOSED, GRASP_Z, GRIP_FORCE, OPEN  # noqa: E402
 RATE_HZ = 50.0
 # 한 프레임 사이에 손이 이보다 멀리(화면 너비 단위) 옮겨졌으면 다른 손을 잡은 것으로 보고 멈춘다.
 JUMP = 0.15
+# 손가락을 벌린 것이 이만큼 이어져야 집게를 연다 (프레임). 모으고 있어도 인식이 한두 프레임 튀어서 벌린 것으로 보일 때가 있다.
+OPEN_FRAMES = 3
 
 
 class HandTeleop(Node):
@@ -58,6 +60,7 @@ class HandTeleop(Node):
         self.remaining = [0.0, 0.0]  # 손끝이 x, y 로 아직 가야 할 거리 (m)
         self.height = 0  # 높이 키. 1 위, -1 아래
         self.closed = None  # 재개한 뒤 집게에 마지막으로 보낸 명령. None 이면 아직 없다
+        self.open_frames = 0  # 손가락을 벌린 것으로 보인 프레임이 이어진 수
         self.active = False  # 조종 중인가. 아니면 대기
         self.space = False  # 직전 입력에서 Space 가 눌려 있었는가
 
@@ -130,9 +133,10 @@ class HandTeleop(Node):
 
         재개한 뒤에는 손가락을 한 번 모아야 여는 명령이 나간다. 손을 벌린 채 재개해도 들고 있던 블록을 떨어뜨리지 않는다.
         """
+        self.open_frames = self.open_frames + 1 if pinch > self.pinch_open else 0
         if pinch < self.pinch_close:
             closed = True
-        elif pinch > self.pinch_open:
+        elif self.open_frames >= OPEN_FRAMES:
             closed = False
         else:
             return
