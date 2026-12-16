@@ -256,6 +256,8 @@ ros2 topic pub --use-sim-time -r 50 -t 100 /servo_node/delta_twist_cmds geometry
 | `hand.csv` | 손 입력 (`/hand`) | `visible, x, y, pinch, height, space` |
 | `events.csv` | 손 제어의 사건 (`/handrelay/events`) | `type, reason, last_input_t` |
 | `block.csv` | 블록 자세 (`/model/block/pose`) | `x, y, z, qx, qy, qz, qw` |
+| `links.csv` | 팔의 움직이는 부품 10개의 자세 (TF). `states.csv` 와 줄이 하나씩 짝을 이룬다 | `<부품>_x, …, <부품>_qw` |
+| `stops.csv` | 정지 하나. [정지 시각 재기](#정지-시각-재기) 의 세 시각이고 `t` 가 정지 요청이다 | `reason, last_input_t, stopped_t` |
 
 - `stamp` 는 Gazebo 가 켜진 뒤 흐른 시간(초)이고 `t` 는 첫 관절 상태부터 흐른 시간(초)이다. 모든 파일의 시간 기준이 같아서 손 입력, 명령, 움직임의 시점을 바로 비교할 수 있다.
 - 손 입력의 시각은 손 다리 노드에 **도착한 순간**이다. 웹캠이 찍은 뒤 도착할 때까지의 지연은 들어 있지 않다.
@@ -263,6 +265,7 @@ ros2 topic pub --use-sim-time -r 50 -t 100 /servo_node/delta_twist_cmds geometry
 - 집게 자세는 `panda_link0` 에서 본 `panda_hand` 다. 위치는 m, 자세는 쿼터니언. 오른손 좌표계이고 x 앞, y 왼쪽, z 위.
 - 관절은 rad 와 rad/s (손가락은 m 와 m/s), 속도 명령은 m/s 와 rad/s.
 - 다른 좌표계의 위치를 뽑으려면 `./scripts/shell.sh python3 recorder/export.py records/이름 --frame panda_link8`
+- CSV 는 `bag/` 에서 언제든 다시 만들 수 있다: `./scripts/shell.sh python3 recorder/export.py records/이름`
 
 ## 정지 시각 재기
 
@@ -297,7 +300,7 @@ python3 recorder/measure_stop.py records/run1 records/run1_replay
 
 ## Unreal 재생
 
-`unreal/HandRelayReplay` 는 기록(`states.csv`)을 읽어, 집게가 지나간 길을 점 하나로 같은 빠르기로 다시 보여 준다.
+`unreal/HandRelayReplay` 는 기록의 CSV 를 읽어 팔과 블록의 움직임을 같은 빠르기로 다시 보여 주고, 정지·재개·집기·놓기를 시간축에 표시한다.
 Windows 에 Unreal Engine 5.8 과 Visual Studio 2022 (C++ 게임 개발) 가 있어야 한다.
 
 1. Windows 쪽 폴더에 저장소를 받는다. 빌드 결과가 수 GB 이므로 OneDrive 로 동기화되는 폴더는 피한다.
@@ -305,29 +308,40 @@ Windows 에 Unreal Engine 5.8 과 Visual Studio 2022 (C++ 게임 개발) 가 있
    경로를 따옴표로 감싸야 한다. 없으면 `//` 뒤가 주석으로 처리된다. 파일이 없으면 저장소의 `records/` 를 읽는다.
 
    ```ini
-   [/Script/HandRelayReplay.ReplayPoint]
+   [/Script/HandRelayReplay.ReplayArm]
    RecordsDir="//wsl.localhost/<배포판>/home/<사용자>/HandRelay/records"
    ```
 
 3. `HandRelayReplay.uproject` 를 열고(처음에는 빌드할지 물으면 예) Play 를 누른다. 가장 최근 기록부터 재생한다.
 
-| 키 | 동작 |
+| 조작 | 동작 |
 |---|---|
+| `Space` | 재생 / 멈춤 |
+| `←` `→` | 앞 / 뒤 사건의 시각으로 가서 멈춤 |
+| 시간축을 누르거나 끌기 | 그 시각으로 가서 멈춤. 표시 가까이를 누르면 그 사건의 시각에 맞춘다 |
 | `N` | 다음 기록 |
 | `R` | 처음부터 다시 |
-| `W` `A` `S` `D` `Q` `E`, 마우스 | 카메라 이동 |
+| 오른쪽 단추로 끌기, `W` `A` `S` `D` `Q` `E` | 카메라 이동 |
 
-좌표 변환은 `ReplayPoint.cpp` 의 `RosToUnreal` 한 곳에서만 한다. 기록 파일의 값은 ROS 그대로다.
+- 시간축의 초록은 조종, 회색은 대기다. 위쪽 표시는 재개와 정지의 세 시각, 아래쪽은 집기와 놓기다.
+- 왼쪽 위에는 지금 보여 주는 `states.csv` 의 줄 번호와 집게 위치가 나온다. 그 줄의 `x, y, z` 와 바로 비교할 수 있다.
+- 주황 선은 기록 전체에서 집게(`panda_hand`)가 지나간 길이다.
+- `links.csv` 가 없는 기록은 집게 위치만 점으로 보여 준다. `bag/` 이 있으면 위의 `export.py` 로 만들 수 있다.
+
+팔은 Unreal 에서 관절 각도로 계산하지 않고 `links.csv` 의 자세대로 부품을 놓는다. ROS 가 계산한 값을 그대로 쓰므로 어긋날 수 있는 곳이 좌표 변환뿐이다.
+변환은 `ReplayTypes.h` 의 `RosToUnreal` 두 함수에서만 한다. 기록 파일의 값은 ROS 그대로다.
 
 | | ROS (`panda_link0`) | Unreal |
 |---|---|---|
 | 단위 | m | cm |
 | 축 | 오른손 좌표계. x 앞, y 왼쪽, z 위 | 왼손 좌표계. X 앞, Y 오른쪽, Z 위 |
-| 변환 | (x, y, z) | (100x, −100y, 100z) |
+| 위치 | (x, y, z) | (100x, −100y, 100z) |
+| 자세 (쿼터니언) | (x, y, z, w) | (−x, y, −z, w) |
 
-재생이 끝나면 기록의 길이와 실제로 걸린 시간, 양쪽 좌표계에서 움직인 거리를 로그(`LogReplay`)에 남긴다.
+끊지 않고 끝까지 재생하면 기록의 길이와 실제로 걸린 시간을 로그(`LogReplay`)에 남긴다.
+
+팔 메시(`Content/Panda`)는 Franka 의 [franka_ros](https://github.com/frankaemika/franka_ros) 에서 온 것이고 Apache License 2.0 을 따른다.
 
 ## 다음 단계
 
 - 실제 손으로 감도(`gain`, `kp`)와 집는 기준(`pinch_close`, `pinch_open`) 맞추기
-- Unreal 에서 점 대신 팔 전체를 보여 주고, 정지·재개·집기·놓기를 시간축에 표시하기

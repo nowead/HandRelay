@@ -1,0 +1,8 @@
+The Franka Emika Panda meshes in this folder come from the franka_ros package
+(https://github.com/frankaemika/franka_ros), copyright Franka Emika GmbH, licensed
+under the Apache License 2.0 (see LICENSE.txt). They were taken from the
+moveit_resources_panda_description ROS package.
+
+Changes: the visual .dae files were converted to glTF, the pieces of each link were
+merged into one mesh with shared materials, and the result was imported as Unreal
+assets (cm, left-handed).

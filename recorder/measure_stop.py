@@ -23,15 +23,13 @@ def load(path):
         return list(csv.DictReader(f))
 
 
-def measure(folder):
-    """정지마다 {reason, last_input, requested, stopped, position, drift}. 재개로 시작하지 않는 기록이면 None."""
-    folder = Path(folder)
-    if not (folder / "events.csv").exists():
-        return None
-    events = [e for e in load(folder / "events.csv") if e["type"] in ("resume", "stop")]
-    if not events or events[0]["type"] != "resume":
-        return None
-    start = float(events[0]["t"])
+def control_events(folder):
+    return [e for e in load(folder / "events.csv") if e["type"] in ("resume", "stop")]
+
+
+def find_stops(folder):
+    """정지마다 {reason, last_input, requested, stopped, position, drift}. 시각은 CSV 의 t 와 같다."""
+    events = control_events(folder)
     states = load(folder / "states.csv")
     joints = [name for name in states[0] if name.startswith("panda_joint") and name.endswith("_vel")]
     times = [float(s["t"]) for s in states]
@@ -50,17 +48,34 @@ def measure(folder):
         still = [k for k in waiting if first is not None and k >= first]
         stop = {
             "reason": event["reason"],
-            "last_input": float(event["last_input_t"]) - start,
-            "requested": requested - start,
+            "last_input": float(event["last_input_t"]),
+            "requested": requested,
             "stopped": None,  # 멈추기 전에 기록이 끝났거나 재개됐다
             "position": None,
             "drift": None,
         }
         if still:
-            stop["stopped"] = times[still[0]] - start
+            stop["stopped"] = times[still[0]]
             stop["position"] = positions[still[0]]
             stop["drift"] = max(math.dist(positions[still[0]], positions[k]) for k in still)  # 대기 중에 움직인 거리 (m)
         stops.append(stop)
+    return stops
+
+
+def measure(folder):
+    """find_stops 의 시각을 첫 재개부터 흐른 시간으로 바꾼 것. 재개로 시작하지 않는 기록이면 None."""
+    folder = Path(folder)
+    if not (folder / "events.csv").exists():
+        return None
+    events = control_events(folder)
+    if not events or events[0]["type"] != "resume":
+        return None
+    start = float(events[0]["t"])
+    stops = find_stops(folder)
+    for stop in stops:
+        for key in ("last_input", "requested", "stopped"):
+            if stop[key] is not None:
+                stop[key] -= start
     return stops
 
 

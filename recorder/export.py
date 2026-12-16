@@ -8,6 +8,8 @@
   hand.csv      손 입력 (/hand)
   events.csv    손 제어의 사건 (/handrelay/events)
   block.csv     블록 자세
+  links.csv     팔의 부품마다 panda_link0 에서 본 자세. states.csv 와 줄이 하나씩 짝을 이룬다
+  stops.csv     정지마다 마지막 입력, 정지 요청(t), 실제 정지 시각 (measure_stop.py 가 잰 값)
 
 모든 파일의 시간 기준은 같다.
   stamp  시각 (초). Gazebo 가 켜진 뒤 흐른 시뮬레이션 시간이다
@@ -26,6 +28,11 @@ from rclpy.serialization import deserialize_message
 from rclpy.time import Time
 from rosidl_runtime_py.utilities import get_message
 from tf2_ros import Buffer, TransformException
+
+from measure_stop import find_stops
+
+# 움직이는 부품. panda_link0 은 바닥에 고정돼 있다
+LINKS = [f"panda_link{n}" for n in range(1, 8)] + ["panda_hand", "panda_leftfinger", "panda_rightfinger"]
 
 
 def read(bag):
@@ -103,11 +110,14 @@ def export(folder, ee_frame="panda_hand"):
             for transform in msg.transforms:
                 add(transform, "bag")
     names = list(joint_states[0].name)
-    rows = []
+    rows, link_rows = [], []
     for msg in joint_states:
         try:
             # robot_state_publisher 가 관절 상태의 시각을 그대로 붙여 보낸다
-            hand = buffer.lookup_transform("panda_link0", ee_frame, Time.from_msg(msg.header.stamp)).transform
+            hand, *links = [
+                buffer.lookup_transform_core("panda_link0", frame, Time.from_msg(msg.header.stamp)).transform
+                for frame in (ee_frame, *LINKS)
+            ]
         except TransformException:  # 기록의 처음과 끝에서 TF 가 짝이 없는 줄
             continue
         position, velocity = dict(zip(msg.name, msg.position)), dict(zip(msg.name, msg.velocity))
@@ -116,8 +126,19 @@ def export(folder, ee_frame="panda_hand"):
             + [f"{position[name]:.6f}" for name in names]
             + [f"{velocity[name]:.6f}" for name in names]
         )
+        link_rows.append([*times(ns(msg.header.stamp)), *[v for link in links for v in pose(link.translation, link.rotation)]])
+    write("links.csv", [f"{link}_{axis}" for link in LINKS for axis in ("x", "y", "z", "qx", "qy", "qz", "qw")], link_rows)
     # 콘솔은 states.csv 가 있는 폴더를 기록으로 보므로 마지막에 쓴다
     write("states.csv", ["x", "y", "z", "qx", "qy", "qz", "qw", *names, *[f"{name}_vel" for name in names]], rows)
+    write(  # states.csv 를 읽어서 잰다
+        "stops.csv",
+        ["reason", "last_input_t", "stopped_t"],
+        [
+            [f"{start / 1e9 + s['requested']:.9f}", f"{s['requested']:.6f}", s["reason"], f"{s['last_input']:.6f}"]
+            + ["" if s["stopped"] is None else f"{s['stopped']:.6f}"]
+            for s in find_stops(folder)
+        ],
+    )
 
     # 컨테이너는 root 로 돌지만 기록은 저장소 주인의 것이어야 호스트에서 지울 수 있다
     owner = folder.parent.parent.stat()
