@@ -33,7 +33,7 @@ struct FReplayStop
 {
 	double LastInput;
 	double Requested;
-	double Stopped; // 멈추기 전에 기록이 끝났거나 재개됐으면 0
+	TOptional<double> Stopped; // 빈 칸과 0초 정지를 구분한다.
 	FString Reason;
 };
 
