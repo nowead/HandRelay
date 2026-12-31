@@ -52,6 +52,10 @@ class Trial:
             "opens": sum(kind == "open" for kind, _ in self.signatures),
             "stops": len(stops),
             "confirmed": sum(value is not None for value in self.durations),
+            "unconfirmed": [
+                {"index": index, **stop["diagnostic"]}
+                for index, stop in enumerate(stops, 1) if stop["diagnostic"] is not None
+            ],
         }
 
     def event_at(self, index):

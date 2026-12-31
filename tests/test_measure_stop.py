@@ -44,6 +44,84 @@ class StopTests(unittest.TestCase):
                 self.assertIsNone(stop["position"])
                 self.assertIsNone(stop["drift"])
 
+    def test_early_resume_and_recording_end_report_the_observation_limit(self):
+        for rows, events, boundary in [
+            (samples(1, 50), [RESUME, STOP], "recording_end"),
+            (samples(1, 80), [RESUME, STOP, (1.5, "resume", "", "")], "resume"),
+        ]:
+            with self.subTest(boundary=boundary):
+                self.record(rows, events)
+                stop, = find_stops(self.folder)
+                d = stop["diagnostic"]
+                self.assertIsNone(stop["stopped"])
+                self.assertEqual(d["code"], "short_observation")
+                self.assertEqual(d["boundary"], boundary)
+                self.assertEqual(d["samples"], 50)
+                self.assertEqual(d["longest_still_ms"], 490)
+                self.assertEqual(d["max_gap_ms"], 10)
+
+    def test_gap_uses_only_the_stop_window_and_csv_row_numbers(self):
+        rows = samples(0, 1) + samples(1, 21) + samples(1.26, 25) + samples(2, 3)
+        self.record(rows, [RESUME, STOP, (1.51, "resume", "", "")])
+        stop, = find_stops(self.folder)
+        d = stop["diagnostic"]
+        self.assertEqual(d["code"], "sample_gap")
+        self.assertEqual(d["gap_row"], 23)
+        self.assertEqual(d["max_gap_ms"], 60)
+        self.assertEqual(d["longest_still_ms"], 240)
+        self.assertEqual(d["boundary"], "resume")
+        self.assertIn("60ms", d["message"])
+
+    def test_exactly_fifty_ms_does_not_break_the_observation(self):
+        self.record(samples(1, 21) + samples(1.25, 26))
+        stop, = find_stops(self.folder)
+        self.assertEqual(stop["stopped"], 1)
+        self.assertIsNone(stop["diagnostic"])
+
+    def test_no_samples_and_movement_have_different_explanations(self):
+        for rows, code in [(samples(0, 2), "no_samples"), (samples(1, 61, -0.01), "moving")]:
+            with self.subTest(code=code):
+                self.record(rows)
+                stop, = find_stops(self.folder)
+                self.assertIsNone(stop["stopped"])
+                self.assertEqual(stop["diagnostic"]["code"], code)
+                self.assertEqual(stop["diagnostic"]["longest_still_ms"], 0)
+
+    def test_bad_velocity_and_gap_are_both_retained_until_recovery(self):
+        for value in ("", "bad", "NaN", "-inf"):
+            with self.subTest(value=value):
+                rows = samples(1, 20) + samples(1.2, 1, value) + samples(1.30, 30)
+                self.record(rows)
+                d = find_stops(self.folder)[0]["diagnostic"]
+                self.assertEqual(d["code"], "invalid_velocity")
+                self.assertEqual(d["invalid_velocity_row"], 21)
+                self.assertEqual(d["gap_row"], 22)
+                self.assertEqual(d["max_gap_ms"], 100)
+                self.record(rows + samples(1.60, 21))
+                stop, = find_stops(self.folder)
+                self.assertEqual(stop["stopped"], 1.30)
+                self.assertIsNone(stop["diagnostic"])
+
+    def test_clock_fault_anywhere_in_the_record_invalidates_the_time_axis(self):
+        for time, code in [(1.5, "duplicate_timestamp"), (0.9, "reversed_timestamp"),
+                           ("bad", "invalid_timestamp"), ("nan", "invalid_timestamp")]:
+            with self.subTest(time=time):
+                self.record(samples(1, 51) + [(time, *samples(2, 1)[0][1:])])
+                stop, = find_stops(self.folder)
+                self.assertIsNone(stop["stopped"])
+                self.assertEqual(stop["diagnostic"]["code"], code)
+                self.assertEqual(stop["diagnostic"]["row"], 52)
+
+    def test_cli_reports_where_a_missing_interval_begins(self):
+        self.record(samples(1, 21) + samples(1.26, 25))
+        output = subprocess.check_output(
+            [sys.executable, "-X", "utf8", str(ROOT / "recorder/measure_stop.py"), str(self.folder)],
+            text=True, encoding="utf-8",
+        )
+        self.assertIn("60ms", output)
+        self.assertIn("240ms", output)
+        self.assertIn("22행", output)
+
     def test_half_second_is_measured_from_first_still_sample(self):
         self.record(samples(1, 10, -0.01) + samples(1.1, 51, 0.0099))
         stop, = find_stops(self.folder)
@@ -79,7 +157,9 @@ class StopTests(unittest.TestCase):
 
     def test_last_input_cannot_follow_the_stop_request(self):
         self.record(samples(1, 51), [RESUME, (1.0, "stop", "hand_lost", 1.5)])
-        self.assertIsNone(find_stops(self.folder)[0]["stopped"])
+        stop, = find_stops(self.folder)
+        self.assertIsNone(stop["stopped"])
+        self.assertEqual(stop["diagnostic"]["code"], "invalid_event_time")
 
     def test_gripper_events_do_not_cut_the_stop_window_short(self):
         self.record(samples(1.0, 51), [RESUME, STOP, (1.1, "open", "", "")])

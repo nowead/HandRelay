@@ -28,36 +28,100 @@ def load(path):
     return list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
 
 
-def arm_is_still(state):
+def finite_time(value):
     try:
-        return all(abs(float(state[j])) < STOP_SPEED for j in ARM_VELOCITIES)
-    except (KeyError, TypeError, ValueError):
-        # 누락되거나 읽지 못한 속도 값으로는 정지를 증명할 수 없다.
-        return False
+        t = float(value)
+    except (TypeError, ValueError):
+        return None
+    return t if math.isfinite(t) else None
 
 
-def first_still(times, still, begin, end):
-    """[begin, end) 안에서 연속 관측으로 확인한 첫 정지 구간의 시작 인덱스."""
-    start = None
-    for k in range(begin, end):
-        if not still[k]:
-            start = None
+def state_times(states):
+    """이분 탐색 전에 전체 시간축을 검사한다. 행 번호는 헤더 다음부터 1로 센다."""
+    times = []
+    for row, state in enumerate(states, 1):
+        t = finite_time(state.get("t"))
+        if t is None:
+            code, issue = "invalid_timestamp", "시각 오류"
+        elif times and t == times[-1]:
+            code, issue = "duplicate_timestamp", "시각 중복"
+        elif times and t < times[-1]:
+            code, issue = "reversed_timestamp", "시각 역행"
+        else:
+            times.append(t)
             continue
-        if start is None or times[k] - times[k - 1] > MAX_SAMPLE_GAP + EPSILON:
+        return [], {"code": code, "row": row, "message": f"관절 기록 {row}행 {issue}"}
+    return times, None
+
+
+def arm_is_still(state):
+    """True는 정지, False는 움직임, None은 관측 불가다."""
+    try:
+        speeds = [abs(float(state[j])) for j in ARM_VELOCITIES]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(map(math.isfinite, speeds)):
+        return None
+    return max(speeds) < STOP_SPEED
+
+
+def observe_stop(states, times, begin, end, boundary):
+    """[begin, end)에서 첫 정지 구간을 찾는다. 미확인일 때만 관측 근거를 반환한다."""
+    start = gap_row = invalid_row = None
+    moving = 0
+    longest = max_gap = 0.0
+    for k in range(begin, end):
+        if k > begin:
+            gap = times[k] - times[k - 1]
+            if gap > MAX_SAMPLE_GAP + EPSILON:
+                start = None
+                if gap > max_gap:
+                    gap_row = k + 1
+            max_gap = max(max_gap, gap)
+
+        still = arm_is_still(states[k])
+        if not still:
+            start = None
+            if still is None:
+                invalid_row = invalid_row or k + 1
+            else:
+                moving += 1
+            continue
+        if start is None:
             start = k
-        if times[k] - times[start] >= STILL_TIME - EPSILON:
-            return start
-    return None
+        duration = times[k] - times[start]
+        if duration >= STILL_TIME - EPSILON:
+            return start, None
+        longest = max(longest, duration)
+
+    # 여러 이상이 겹칠 수 있다. 요약 문구와 별도로 같은 구간의 관측값을 모두 보존한다.
+    gap_ms = round(max_gap * 1000, 3) if end - begin >= 2 else None
+    still_ms = round(longest * 1000, 3)
+    if begin == end:
+        code, text = "no_samples", "정지 요청 이후 관절 샘플 없음"
+    elif invalid_row is not None:
+        code, text = "invalid_velocity", f"관절 기록 {invalid_row}행 속도 오류"
+    elif gap_row is not None:
+        code, text = "sample_gap", f"관절 기록 {gap_row}행 직전 {gap_ms:g}ms 공백"
+    elif moving == end - begin:
+        code, text = "moving", "모든 샘플에서 관절 속도 기준 미충족"
+    else:
+        limit = {"resume": "재개", "stop": "다음 정지 요청", "recording_end": "관절 기록 종료"}
+        code, text = "short_observation", f"{limit[boundary]} 전 관측 시간 부족"
+    if begin != end:
+        text += f" · 최장 연속 정지 관측 {still_ms:g}ms"
+    return None, {
+        "code": code, "message": text, "boundary": boundary,
+        "samples": end - begin, "moving_samples": moving,
+        "longest_still_ms": still_ms, "max_gap_ms": gap_ms,
+        "gap_row": gap_row, "invalid_velocity_row": invalid_row,
+    }
 
 
 def detect_stops(events, states):
     """정지마다 마지막 입력, 요청, 정지 시각과 대기 중 이동을 구한다. 시각은 CSV 의 t 다."""
     events = [e for e in events if e["type"] in ("resume", "stop")]
-    times = [float(s["t"]) for s in states]
-    # 시계가 되감기거나 시각이 손상된 기록에서는 시간 구간을 확정할 수 없다.
-    if any(not math.isfinite(t) or (i and t <= times[i - 1]) for i, t in enumerate(times)):
-        times = []
-    still = [arm_is_still(state) for state in states] if times else []
+    times, clock_issue = state_times(states)
 
     def position(k):
         return tuple(float(states[k][axis]) for axis in "xyz")
@@ -66,9 +130,10 @@ def detect_stops(events, states):
     for i, event in enumerate(events):
         if event["type"] != "stop":
             continue
-        requested = float(event["t"])
-        until = float(events[i + 1]["t"]) if i + 1 < len(events) else math.inf
-        last_input = float(event["last_input_t"])
+        requested = finite_time(event.get("t"))
+        following = events[i + 1] if i + 1 < len(events) else None
+        until = finite_time(following.get("t")) if following else math.inf
+        last_input = finite_time(event.get("last_input_t"))
         stop = {
             "reason": event["reason"],
             "last_input": last_input,
@@ -76,12 +141,18 @@ def detect_stops(events, states):
             "stopped": None,
             "position": None,
             "drift": None,
+            "diagnostic": None,
         }
         stops.append(stop)
-        if not math.isfinite(last_input) or not last_input <= requested < until:
+        if None in (last_input, requested, until) or not last_input <= requested < until:
+            stop["diagnostic"] = {"code": "invalid_event_time", "message": "마지막 입력·정지 요청·다음 이벤트 시각 오류"}
+            continue
+        if clock_issue:
+            stop["diagnostic"] = clock_issue
             continue
         begin, end = bisect_left(times, requested), bisect_left(times, until)
-        first = first_still(times, still, begin, end)
+        boundary = following["type"] if following and end < len(times) else "recording_end"
+        first, stop["diagnostic"] = observe_stop(states, times, begin, end, boundary)
         if first is not None:
             stop["stopped"] = times[first]
             stop["position"] = position(first)
@@ -102,14 +173,18 @@ def measure(folder):
     if not events:
         return [], False
     stops = detect_stops(events, load(folder / "states.csv"))
-    if events[0]["type"] != "resume":
+    start = finite_time(events[0].get("t"))
+    if events[0]["type"] != "resume" or start is None:
         return stops, False
-    start = float(events[0]["t"])
     for stop in stops:
         for key in ("last_input", "requested", "stopped"):
             if stop[key] is not None:
                 stop[key] -= start
     return stops, True
+
+
+def display_time(t):
+    return f"{t:6.2f}" if t is not None else "  오류"
 
 
 def main():
@@ -123,9 +198,9 @@ def main():
             continue
         print("  첫 재개 기준" if from_resume else "  기록 기준 (첫 재개 누락, 재시험 불가)")
         for n, s in enumerate(stops, 1):
-            line = f"  {n}. {s['reason']:<12} 마지막 입력 {s['last_input']:6.2f}  정지 요청 {s['requested']:6.2f}"
+            line = f"  {n}. {s['reason']:<12} 마지막 입력 {display_time(s['last_input'])}  정지 요청 {display_time(s['requested'])}"
             if s["stopped"] is None:
-                print(line + "  실제 정지 확인 못 함")
+                print(line + "  실제 정지 확인 못 함 · " + s["diagnostic"]["message"])
                 continue
             x, y, z = s["position"]
             print(

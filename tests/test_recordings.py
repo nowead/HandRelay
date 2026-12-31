@@ -67,6 +67,34 @@ class RecordingTests(unittest.TestCase):
         self.assertFalse(row["can_replay"])
         self.assertEqual(len(row["stops"]), 1)
 
+    def test_empty_state_table_still_explains_unconfirmed_stop(self):
+        self.states.write_text("t,x,y,z\n")
+        self.add_bag_files()
+        row, = self.records.rows()
+        self.assertFalse(row["can_replay"])
+        self.assertIsNone(row["seconds"])
+        self.assertEqual(row["stops"][0]["diagnostic"]["code"], "no_samples")
+
+    def test_invalid_state_time_is_reported_instead_of_hiding_the_row(self):
+        original = self.states.read_text()
+        self.states.write_text(original.replace("11,1,", "11,nan,"))
+        row, = self.records.rows()
+        self.assertIsNone(row["seconds"])
+        self.assertEqual(row["stops"][0]["diagnostic"]["code"], "invalid_timestamp")
+        self.states.write_text(original)
+        corrected, = self.records.rows()
+        self.assertEqual(corrected["seconds"], 1.0)
+        self.assertEqual(corrected["stops"][0]["diagnostic"]["code"], "invalid_velocity")
+
+    def test_broken_event_time_is_safe_for_json_and_not_counted(self):
+        self.events.write_text("t,type,reason,last_input_t\n0,resume,,\ninf,stop,hand_lost,nan\n")
+        row, = self.records.rows()
+        stop, = row["stops"]
+        self.assertIsNone(stop["requested"])
+        self.assertIsNone(stop["last_input"])
+        self.assertIsNone(stop["stopped"])
+        self.assertEqual(stop["diagnostic"]["code"], "invalid_event_time")
+
     def test_empty_bag_is_not_ready(self):
         self.add_bag_files()
         (self.trial / "bag" / "bag_0.mcap").write_bytes(b"")

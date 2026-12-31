@@ -81,7 +81,7 @@ def occlusions(stops, states, hands, events):
     resumes = [float(e["t"]) for e in events if e["type"] == "resume"]
     for stop in stops:
         if stop["stopped"] is None:
-            yield f"{stop['reason']}  실제 정지 확인 못 함"
+            yield f"{stop['reason']}  실제 정지 확인 못 함 · {stop['diagnostic']['message']}"
             continue
         asked, done = stop["requested"] - stop["last_input"], stop["stopped"] - stop["requested"]
         line = f"{stop['reason']}  {asked:.2f} + {done:.2f} = {asked + done:.2f}초   대기 중 {stop['drift'] * 1000:.1f} mm"
@@ -124,17 +124,20 @@ def report(root):
         all_stops.extend(stops)
         if folder.name.startswith("carry"):
             result = judge_carry(load(folder / "block.csv"), states, events)
-            carries.append((folder.name, *result))
+            issues = [(n, s["diagnostic"]["message"]) for n, s in enumerate(stops, 1) if s["diagnostic"]]
+            carries.append((folder.name, *result, issues))
         else:
             lines = occlusions(stops, states, load(folder / "hand.csv"), events)
             hidden.append((folder.name, list(lines)))
 
     print(f"블록 운반 {len(carries)}회")
-    for name, ok, lifts, detail in carries:
+    for name, ok, lifts, detail, issues in carries:
         again = f"   {lifts}번 들어 올림" if lifts > 1 else ""
         print(f"  {name:<12} {'성공' if ok else '실패'}  {detail}{again}")
-    successes = sum(ok for _, ok, _, _ in carries)
-    once = sum(ok and n == 1 for _, ok, n, _ in carries)
+        for index, message in issues:
+            print(f"    정지 {index} 미확인 · {message}")
+    successes = sum(ok for _, ok, *_ in carries)
+    once = sum(ok and n == 1 for _, ok, n, *_ in carries)
     print(f"  성공 {successes} / {len(carries)}, 한 번에 옮긴 것 {once}")
 
     print(f"\n손 가려짐 {len(hidden)}회   (마지막 입력 → 정지 요청) + (→ 실제 정지)")

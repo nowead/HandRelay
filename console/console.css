@@ -77,6 +77,8 @@ td:first-child { font-weight:600; min-width:120px }
 th { color:var(--soft); background:#f1f5f8; font-size:13px }
 tbody tr:hover { background:#f6fafc }
 #records td { white-space:pre }
+#records td:nth-child(5) { white-space:pre-line; min-width:16em; max-width:26em; word-break:keep-all }
+#stopIssues { color:var(--warn); font-size:14px; padding-left:1.4em; margin:10px 0 0; line-height:1.65 }
 #records td:last-child { color:var(--soft); font-size:13px }
 #filter { max-width:100%; width:230px }
 #count { color:var(--accent); margin-left:5px }

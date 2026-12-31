@@ -15,7 +15,16 @@ const dot = (id, kind) => { $(id).className = "dot " + kind; };
 const signed = v => { const t = Math.abs(v).toFixed(3); return (t === "0.000" ? "" : v < 0 ? "−" : "+") + t; };
 const ago = since => { const s = Math.max(0, Math.floor(Date.now() / 1000 - since)); return s < 60 ? s + "초" : Math.floor(s / 60) + "분 " + s % 60 + "초"; };
 
-const stopText = p => ({ hand_lost: "손 놓침", hand_jumped: "손 튐" }[p.reason]) + " " + p.requested.toFixed(2) + "초 · " + (p.stopped === null ? "정지 확인 못 함" : (p.stopped - p.last_input).toFixed(2) + "초 걸림");
+function stopText(p) {
+  const cause = { hand_lost: "손 놓침", hand_jumped: "손 튐" }[p.reason] || "정지 요청";
+  const at = Number.isFinite(p.requested) ? p.requested.toFixed(2) + "초" : "시각 오류";
+  const prefix = cause + " " + at + " · ";
+  if (p.stopped === null) {
+    const detail = p.diagnostic?.message;
+    return prefix + "정지 미확인" + (detail ? "\n" + detail : "");
+  }
+  return prefix + (p.stopped - p.last_input).toFixed(2) + "초 걸림";
+}
 
 let comparisonKey = "";
 function drawComparison(result) {
@@ -49,6 +58,16 @@ function drawComparison(result) {
     return tr;
   }
   $("comparisonRows").replaceChildren(row("원본", result.source), row("재시험", result.replay));
+  const issues = $("stopIssues");
+  issues.replaceChildren();
+  for (const [label, trial] of [["원본", result.source], ["재시험", result.replay]]) {
+    for (const detail of trial.unconfirmed || []) {
+      const li = document.createElement("li");
+      li.textContent = label + " 정지 " + detail.index + " 미확인 · " + detail.message;
+      issues.append(li);
+    }
+  }
+  issues.hidden = issues.childElementCount === 0;
 }
 
 // 바닥 좌표계에서 +X는 위, +Y는 왼쪽이다. 한 격자는 0.1 m다.
@@ -126,7 +145,10 @@ function draw(s) {
   text("pickHint", ready && s.hand_wanted ? "잠김: 손 제어가 켜져 있습니다. 손 제어를 끄세요." : "블록을 처음 자리로 돌린 뒤, 정해진 순서로 집어 목표 구역에 놓습니다.");
   $("pickHint").classList.toggle("locked", ready && s.hand_wanted);
 
-  text("rec", !s.recording ? "" : record.status === "starting" ? "○ 기록 준비 중 " + s.recording : "● 기록 중 " + s.recording + " · " + ago(record.since));
+  const recLabel = record.status === "failed" ? "기록 실패 · 프로그램 로그에서 기록을 확인하세요."
+    : !s.recording ? "" : record.status === "starting" ? "○ 기록 준비 중 " + s.recording
+    : "● 기록 중 " + s.recording + " · " + ago(record.since);
+  text("rec", recLabel);
   text("busy", s.task ? "진행 중: " + s.task : "");
   text("recBtn", s.recording ? "기록 끝" : "기록 시작");
   $("recName").disabled = !!s.recording; $("recBtn").disabled = !idle || !(ready || s.recording);
@@ -147,7 +169,8 @@ function draw(s) {
     recordsKey = key;
     $("records").replaceChildren(...s.records.map(r => {
       const tr = document.createElement("tr");
-      [r.name, new Date(r.time * 1000).toLocaleString("ko", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }), r.seconds.toFixed(1) + "초", r.commands + "개", (r.stops || []).map(stopText).join("\n"), r.change ? r.change.map(signed).join(", ") : "없음"]
+      const duration = Number.isFinite(r.seconds) ? r.seconds.toFixed(1) + "초" : "미확인";
+      [r.name, new Date(r.time * 1000).toLocaleString("ko", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }), duration, r.commands + "개", (r.stops || []).map(stopText).join("\n"), r.change ? r.change.map(signed).join(", ") : "없음"]
         .forEach(v => tr.insertCell().textContent = v);
       const last = tr.insertCell();
       if (r.can_replay) {

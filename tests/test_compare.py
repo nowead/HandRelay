@@ -104,6 +104,25 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(result["paired_stops"], 0)
         self.assertIsNone(result["source"]["paired_median_ms"])
 
+        self.assertEqual(result["source"]["unconfirmed"][0]["index"], 2)
+        self.assertEqual(result["replay"]["unconfirmed"][0]["index"], 1)
+        self.assertEqual(result["replay"]["unconfirmed"][0]["boundary"], "resume")
+
+    def test_missing_interval_explains_why_median_is_null(self):
+        path = self.replay / "states.csv"
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text("".join(lines[:31] + lines[36:]))
+        result = compare(self.source, self.replay)
+        self.assertEqual(result["paired_stops"], 0)
+        self.assertIsNone(result["source"]["paired_median_ms"])
+        self.assertEqual(result["source"]["unconfirmed"], [])
+        issue, = result["replay"]["unconfirmed"]
+        self.assertEqual(issue["index"], 1)
+        self.assertEqual(issue["code"], "sample_gap")
+        self.assertEqual(issue["max_gap_ms"], 60)
+        self.assertEqual(issue["gap_row"], 31)
+        json.dumps(result, allow_nan=False)
+
     def test_invalid_or_empty_source_cannot_be_reported_as_equal(self):
         for contents in (HAND.splitlines()[0] + "\n", HAND.replace("0.5", "nan")):
             (self.source / "hand.csv").write_text(contents)

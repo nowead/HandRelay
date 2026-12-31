@@ -5,7 +5,7 @@ import json
 import math
 import threading
 
-from recorder.measure_stop import measure
+from recorder.measure_stop import finite_time, measure
 from sim.workcell import HOME
 
 
@@ -23,7 +23,7 @@ class Recordings:
         return self.recorder.running
 
     def ready(self):
-        """모든 필수 토픽이 들어오면 기록 노드가 bag 폴더를 만든다."""
+        """기본 토픽과 해당 기록 모드의 연결 조건을 충족하면 bag 폴더가 생긴다."""
         return self.running and (self.root / self.name / "bag").is_dir()
 
     def unused_name(self, base):
@@ -33,11 +33,12 @@ class Recordings:
             n += 1
         return name
 
-    def start(self, name):
+    def start(self, name, *, wait_for_hand=False):
         folder = self.root / name
         folder.mkdir(parents=True)
         self.name = name
-        self.recorder.start(str(folder))
+        options = ["--wait-for-hand"] if wait_for_hand else []
+        self.recorder.start(str(folder), *options)
 
     def stop(self):
         if not self.running:
@@ -134,14 +135,16 @@ def summarize(folder):
         first = last = next(reader, None)
         for last in reader:
             pass
-    if not first:
-        return {"commands": commands, "seconds": 0.0, "change": None, "stops": [], "from_resume": False}
-    a, b = ([float(row[key]) for key in ("t", "x", "y", "z")] for row in (first, last))
     stops, from_resume = measure(folder)
+    if not first:
+        return {"commands": commands, "seconds": None, "change": None, "stops": stops, "from_resume": from_resume}
+    begin, end = (finite_time(row.get("t")) for row in (first, last))
+    seconds = end - begin if None not in (begin, end) and end >= begin else None
+    a, b = ([float(row[key]) for key in "xyz"] for row in (first, last))
     return {
         "commands": commands,
-        "seconds": b[0] - a[0],
-        "change": [q - p for p, q in zip(a[1:], b[1:])],
+        "seconds": seconds,
+        "change": [q - p for p, q in zip(a, b)],
         "stops": stops,
         "from_resume": from_resume,
     }
