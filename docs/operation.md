@@ -53,7 +53,7 @@ WSL에서 `./scripts/up.sh`를 실행하면 Gazebo, RViz와 손 추적기 프로
 | 팔 멈추기 | 손 제어, 한 축 이동, 집고 놓기, 처음 자세로 가는 동작을 끈다. 집게는 그대로 둔다. 기록 중이면 1초 뒤 기록도 끝낸다. 시뮬레이터는 켜 둔다 |
 
 - 손 제어, 한 축 실험, 집고 놓기는 같은 토픽으로 명령을 보내므로 동시에 켜지지 않는다.
-- `teleop/`의 손 제어·브리지 코드(`hand_teleop.py`, `control.py`, `pinch.py`, `hand_bridge.py`, `protocol.py`)를 저장하면 켜져 있던 손 제어가 새 코드로 다시 켜지고 대기 상태가 된다. 기록 중이면 기록이 끝난 뒤에 켜진다.
+- `teleop/`의 손 제어·브리지 코드(`hand_teleop.py`, `control.py`, `pinch.py`, `hand_bridge.py`, `protocol.py`, `recording_ready.py`)를 저장하면 켜져 있던 손 제어가 새 코드로 다시 켜지고 대기 상태가 된다. 기록 중이면 기록이 끝난 뒤에 켜진다.
 - 콘솔 화면은 [마크업](../console/index.html), [스타일](../console/console.css), [브라우저 동작](../console/console.js)을 고친 뒤 새로 고침으로 반영한다.
 - 손 추적기(`tracker/`), 공통 모듈(`sim/workcell.py`), 콘솔 서버(`console/`의 Python 파일)를 고쳤을 때는 `down.sh` 뒤에 `up.sh` 를 실행한다. `docker/` 나 `handrelay_msgs/` 를 고쳤을 때는 `up.sh` 만 실행하면 이미지를 다시 만든다.
 - `curl -X POST localhost:8800/api/home`처럼 버튼과 같은 일을 터미널에서도 할 수 있다. 주소 목록은 [HTTP 요청 처리 코드](../console/web.py)에 있다.
