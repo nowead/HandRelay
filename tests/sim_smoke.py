@@ -1,22 +1,22 @@
 """scripts/check-sim.sh 전용. 실제 콘솔과 ROS 노드로 가상 블록을 옮기고 UDP부터 기록까지 시험한다."""
 
 import json
+import os
 import socket
+import sys
 import time
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
-import rclpy
-
-from console.processes import SIM_TIME, create_programs
-from console.recordings import Recordings
-from console.ros_node import RobotNode
-from console.service import Console
-from recorder.export import export
+from recorder.compare import HAND_FIELDS, first_difference
 from recorder.measure_stop import load
 
 
 def wait_for(node, done, seconds):
+    import rclpy
+
     deadline = time.monotonic() + seconds
     while not done():
         if time.monotonic() >= deadline:
@@ -25,19 +25,19 @@ def wait_for(node, done, seconds):
 
 
 def send_frames(node, sock):
-    """브리지가 실제로 받아들여야 할 패킷 수를 반환한다."""
+    """브리지의 정상 입력만 담은 예상 시퀀스를 반환한다."""
     def wait_sim(seconds):
         end = node.get_clock().now().nanoseconds + round(seconds * 1e9)
         wait_for(node, lambda: node.get_clock().now().nanoseconds >= end, 10)
 
-    seq = 0
+    expected = []
 
     def send(*, space=False, visible=True, pinch=0.4, x=0.5):
-        nonlocal seq
-        seq += 1
-        packet = {"seq": seq, "space": space, "hand": visible}
+        packet = {"seq": len(expected) + 1, "space": space, "hand": visible}
         if visible:
             packet.update(x=x, y=0.4, height=0, pinch=pinch)
+        expected.append((int(visible), round(x, 5) if visible else 0, 0.4 if visible else 0,
+                         pinch if visible else 0, 0, int(space)))
         sock.send(json.dumps(packet).encode())
         wait_sim(0.035)
 
@@ -57,7 +57,22 @@ def send_frames(node, sock):
     send(x=0.2)
     send(space=True, x=0.2)
     send(x=0.2)
-    return seq
+    return expected
+
+
+def verify_frames(expected, hands):
+    """패킷 수가 같아도 정상 입력을 중복 프레임이 대체하면 실패한다."""
+    recorded = [tuple(float(row[key]) for key in HAND_FIELDS) for row in hands]
+    index = first_difference(expected, recorded)
+    if index is None:
+        return
+    missing = len(expected) - len(recorded)
+    detail = f"첫 차이 {index}행"
+    if missing > 0 and recorded == expected[missing:]:
+        detail += f" · 앞 {missing}개 누락"
+    elif missing > 0 and recorded == expected[:-missing]:
+        detail += f" · 끝 {missing}개 누락"
+    raise AssertionError(f"유효 패킷 {len(expected)}개, 기록 {len(recorded)}개 · {detail}")
 
 
 def check(console):
@@ -76,7 +91,8 @@ def check(console):
              and node.count_publishers("/hand") > 0 and node.hand_ready(), 20)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect(("127.0.0.1", 5005))
-        sent = send_frames(node, sock)
+        expected = send_frames(node, sock)
+    sent = len(expected)
     processes = {name: console.programs[name].proc for name in ("record", "hand", "bridge")}
     console.api_record_stop({})
     console.api_hand_stop({})
@@ -85,16 +101,21 @@ def check(console):
             raise AssertionError(f"{name} 종료 코드 {process.returncode}")
 
     folder = console.recordings.root / "trial"
+    hands = load(folder / "hand.csv")
+    verify_frames(expected, hands)
     events = load(folder / "events.csv")
     kinds = [e["type"] for e in events]
     if kinds != ["resume", "close", "open", "stop", "resume"] or events[3]["reason"] != "hand_lost":
         raise AssertionError(f"예상과 다른 제어 이벤트 {events}")
-    hands = load(folder / "hand.csv")
-    if len(hands) != sent:
-        raise AssertionError(f"유효 패킷 {sent}개, 기록 {len(hands)}개")
     released = next(h for h in hands if float(h["x"]) == 0.2 and h["space"] == "0")
     if float(events[4]["t"]) < float(released["t"]):
         raise AssertionError("Space를 계속 누르고 있는데 조종이 재개됐습니다.")
+    if os.environ.get("HANDRELAY_FAILURE_ZIP"):
+        trace = load(folder / "joint_trace.csv")
+        states = load(folder / "states.csv")
+        exported = [(row["state_row"], row["t"]) for row in trace if row["state_row"]]
+        if exported != [(str(i), row["t"]) for i, row in enumerate(states, 1)]:
+            raise AssertionError("원본 관절 메시지와 내보낸 CSV의 행이 일치하지 않습니다.")
     summary, = console.state()["records"]
     stop, = summary["stops"]
     if not summary["can_replay"] or stop["stopped"] is None or not summary["commands"]:
@@ -124,25 +145,60 @@ def check(console):
     print(json.dumps(result, ensure_ascii=False))
 
 
-def main():
+def save_failure(root, destination, error):
+    """임시 폴더가 사라지기 전에 정지 분석과 비교에 필요한 합성 기록만 남긴다."""
+    with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("failure.txt", f"{type(error).__name__}: {error}\n")
+        for name in ("trial", "trial_replay"):
+            for filename in ("events.csv", "states.csv", "hand.csv", "joint_trace.csv"):
+                path = root / name / filename
+                if path.is_file():
+                    archive.write(path, f"{name}/{filename}")
+
+
+def run_trial(root):
+    import rclpy
+    from console.processes import SIM_TIME, create_programs
+    from console.recordings import Recordings
+    from console.ros_node import RobotNode
+    from console.service import Console
+    from recorder.export import export
+
     rclpy.init(args=SIM_TIME)
     node = RobotNode()
     programs = create_programs()
-    with TemporaryDirectory() as temp:
-        recordings = Recordings(Path(temp), programs["record"], export)
-        console = Console(node, programs, recordings)
+    convert = partial(export, trace_samples=bool(os.environ.get("HANDRELAY_FAILURE_ZIP")))
+    recordings = Recordings(root, programs["record"], convert)
+    console = Console(node, programs, recordings)
+    try:
+        check(console)
+    except Exception:
+        for program in programs.values():
+            if program.since:
+                print(program.log, program.tail())
+        raise
+    finally:
         try:
-            check(console)
-        except Exception:
-            for program in programs.values():
-                if program.since:
-                    print(program.log, program.tail())
-            raise
-        finally:
             console.api_stop({})
+        finally:
             console.sim.stop()
             node.destroy_node()
             rclpy.try_shutdown()
+
+
+def main():
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        try:
+            run_trial(root)
+        except Exception as error:
+            destination = os.environ.get("HANDRELAY_FAILURE_ZIP")
+            if destination:
+                try:
+                    save_failure(root, destination, error)
+                except OSError as exc:
+                    print(f"실패 자료를 저장하지 못했습니다. {exc}", file=sys.stderr)
+            raise
 
 
 if __name__ == "__main__":

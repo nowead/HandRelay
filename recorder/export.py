@@ -58,7 +58,7 @@ def pose(p, q):
     return [f"{value:.6f}" for value in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)]
 
 
-def export(folder, ee_frame="panda_hand"):
+def export(folder, ee_frame="panda_hand", *, trace_samples=False):
     folder = Path(folder)
     messages = read(folder / "bag")
     joint_states = [msg for _, msg in messages["/joint_states"]]
@@ -113,8 +113,12 @@ def export(folder, ee_frame="panda_hand"):
             for transform in msg.transforms:
                 add(transform, "bag")
     names = list(joint_states[0].name)
-    rows, link_rows = [], []
+    rows, link_rows, trace = [], [], []
     for msg in joint_states:
+        timestamp = times(ns(msg.header.stamp))
+        if trace_samples:
+            # 원본 관절 메시지 순서 보존. TF가 없으면 대응하는 상태 행을 비워 둔다.
+            trace.append([*timestamp, ""])
         try:
             # robot_state_publisher 가 관절 상태의 시각을 그대로 붙여 보낸다
             hand, *links = [
@@ -125,11 +129,15 @@ def export(folder, ee_frame="panda_hand"):
             continue
         position, velocity = dict(zip(msg.name, msg.position)), dict(zip(msg.name, msg.velocity))
         rows.append(
-            [*times(ns(msg.header.stamp)), *pose(hand.translation, hand.rotation)]
+            [*timestamp, *pose(hand.translation, hand.rotation)]
             + [f"{position[name]:.6f}" for name in names]
             + [f"{velocity[name]:.6f}" for name in names]
         )
-        link_rows.append([*times(ns(msg.header.stamp)), *[v for link in links for v in pose(link.translation, link.rotation)]])
+        link_rows.append([*timestamp, *[v for link in links for v in pose(link.translation, link.rotation)]])
+        if trace_samples:
+            trace[-1][-1] = len(rows)
+    if trace_samples:
+        write("joint_trace.csv", ["state_row"], trace)
     write("links.csv", [f"{link}_{axis}" for link in LINKS for axis in ("x", "y", "z", "qx", "qy", "qz", "qw")], link_rows)
     # 콘솔은 states.csv 가 있는 폴더를 기록으로 보므로 마지막에 쓴다
     write("states.csv", ["x", "y", "z", "qx", "qy", "qz", "qw", *names, *[f"{name}_vel" for name in names]], rows)
