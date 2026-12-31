@@ -21,6 +21,7 @@ from rclpy.signals import SignalHandlerOptions
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from teleop.protocol import MAX_PACKET_BYTES, PacketStream  # noqa: E402
+from teleop.recording_ready import serve_recording_status  # noqa: E402
 
 
 class HandBridge(Node):
@@ -31,6 +32,7 @@ class HandBridge(Node):
         self.sock.settimeout(0.25)
         self.control = {"active": False, "reason": None, "gripper": False}
         self.pub = self.create_publisher(HandInput, "/hand", 10)
+        serve_recording_status(self, self.pub)
         self.create_subscription(ControlEvent, "/handrelay/events", self.on_event, 10)
 
     def on_event(self, event):

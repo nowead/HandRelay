@@ -12,7 +12,8 @@ from recorder.compare import compare
 from sim.workcell import BLOCK, CLOSED, GOAL, GOAL_HALF, HOME, OPEN, in_goal
 
 HAND_SOURCES = (HAND_FILE, HAND_FILE.with_name("control.py"), HAND_FILE.with_name("pinch.py"),
-                HAND_FILE.with_name("hand_bridge.py"), HAND_FILE.with_name("protocol.py"))
+                HAND_FILE.with_name("hand_bridge.py"), HAND_FILE.with_name("protocol.py"),
+                HAND_FILE.with_name("recording_ready.py"))
 SETTLE = 1.0  # 명령이 끊긴 뒤 이만큼 더 기록해서 팔이 멈추는 모습까지 남긴다 (s)
 
 HOME_SECONDS = 3
@@ -269,7 +270,9 @@ class Console:
             raise Refused("기록 이름에는 글자, 숫자, _, - 만 쓸 수 있습니다.")
         if (self.recordings.root / name).exists():
             raise Refused(f"'{name}' 기록이 이미 있습니다. 다른 이름을 쓰세요.")
-        self.recordings.start(name)
+        # 재시험에서는 기록이 시작된 뒤에야 /hand 재생기가 켜진다.
+        # 손 조종을 직접 기록할 때만 해당 발행자의 연결을 기다린다.
+        self.recordings.start(name, wait_for_hand=self.hand_wanted)
 
     def api_record_stop(self, body):
         self.need_idle()

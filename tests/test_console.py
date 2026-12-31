@@ -128,6 +128,15 @@ class ConsoleTests(unittest.TestCase):
         console.recordings.export.assert_called_once_with(self.root / "first")
         self.assertRaises(Refused, console.api_record_start, {"name": "first"})
 
+    def test_manual_recording_requires_hand_connections_only_when_controlling(self):
+        c = self.console
+        with patch.object(c.recordings.recorder, "start") as launch:
+            c.api_record_start({"name": "passive"})
+            launch.assert_called_once_with(str(self.root / "passive"))
+            c.api_hand_start({})
+            c.api_record_start({"name": "active"})
+            launch.assert_called_with(str(self.root / "active"), "--wait-for-hand")
+
     def test_hot_reload_waits_for_recording_to_finish(self):
         c = self.console
         c.api_hand_start({})

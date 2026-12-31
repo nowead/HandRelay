@@ -34,6 +34,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sim.workcell import CLOSED, GRIP_FORCE, OPEN  # noqa: E402
 from teleop.control import RATE_HZ, ControlConfig, HandController  # noqa: E402
+from teleop.recording_ready import serve_recording_status  # noqa: E402
 
 
 class HandTeleop(Node):
@@ -54,6 +55,7 @@ class HandTeleop(Node):
         # 준비가 끝난 뒤에 만든다. 이 토픽이 보이면 손 제어가 켜진 것이다 (hand_bridge.py, console/ros_node.py)
         self.events = self.create_publisher(ControlEvent, "/handrelay/events", 10)
         self.create_subscription(HandInput, "/hand", self.on_hand, 10)
+        serve_recording_status(self, self.events, self.pub)
         self.create_timer(1.0 / RATE_HZ, self.tick)
         self.get_logger().info("대기: 손을 보이고 Space 를 누르면 시작한다")
 
