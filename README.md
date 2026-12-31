@@ -20,6 +20,8 @@ python3 examples/compare_pinch.py
 python3 -m unittest discover -v
 ```
 
+[GitHub Actions 실행 결과](https://github.com/nowead/HandRelay/actions/workflows/ci.yml)에서 위 세 명령의 출력과 테스트별 결과를 확인할 수 있습니다. [자동 검사](.github/workflows/ci.yml)는 Python·셸·JavaScript 문법도 확인합니다. ROS·Gazebo 통합 검사와 Unreal 테스트는 로컬에서 실행합니다.
+
 | 2026-12-16 시뮬레이션 기록 | 결과 |
 |---|---|
 | 손으로 블록을 집어 목표 구역에 놓기 | 5회 중 5회 성공, 그중 4회는 한 번에 운반 |
@@ -70,4 +72,6 @@ flowchart LR
 | 화면 없이 자동 운반·UDP 입력·기록·재시험 검증 | Docker, Bash, 로컬 시뮬레이션 이미지 | [이미지 빌드 후](examples/README.md#ros-통합-테스트) `./scripts/check-sim.sh` |
 | 웹캠으로 조종하고 기록하기 | Windows, WSLg, Docker Compose, GPU, 웹캠 | [환경 준비 후](docs/operation.md#전체-시뮬레이션-환경) `./scripts/up.sh` |
 
-자동화 검사 범위는 [CI 설정](.github/workflows/ci.yml)에서, 원본 기록에서 예제를 추린 방법은 [데이터 설명](examples/README.md#데이터-출처와-범위)에서 확인할 수 있습니다. 자체 코드와 자료는 포트폴리오 검토용으로 제공합니다. [사용 범위와 외부 자료 출처](NOTICE.md)를 확인해 주세요. Panda 메시의 출처와 변환 내역은 [NOTICE](unreal/HandRelayReplay/Content/Panda/NOTICE.txt)와 [라이선스](unreal/HandRelayReplay/Content/Panda/LICENSE.txt)에 기록했습니다.
+예제에 사용한 원본 기록과 추출 방법은 [데이터 설명](examples/README.md#데이터-출처와-범위)에 정리했습니다.
+
+자체 코드와 자료는 포트폴리오 검토용으로 제공합니다. [사용 범위와 외부 자료 출처](NOTICE.md)를 확인해 주세요. Panda 메시의 출처와 변환 내역은 [NOTICE](unreal/HandRelayReplay/Content/Panda/NOTICE.txt)와 [라이선스](unreal/HandRelayReplay/Content/Panda/LICENSE.txt)에 기록했습니다.
