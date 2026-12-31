@@ -19,6 +19,7 @@
 import argparse
 import csv
 import os
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,7 +30,9 @@ from rclpy.time import Time
 from rosidl_runtime_py.utilities import get_message
 from tf2_ros import Buffer, TransformException
 
-from measure_stop import find_stops
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from recorder.measure_stop import find_stops  # noqa: E402
 
 # 움직이는 부품. panda_link0 은 바닥에 고정돼 있다
 LINKS = [f"panda_link{n}" for n in range(1, 8)] + ["panda_hand", "panda_leftfinger", "panda_rightfinger"]

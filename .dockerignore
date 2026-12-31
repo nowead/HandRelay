@@ -1,0 +1,7 @@
+# 이미지에는 사용자 정의 ROS 메시지만 복사한다. 실행 코드는 /workspace에 마운트한다.
+**
+!handrelay_msgs/
+!handrelay_msgs/CMakeLists.txt
+!handrelay_msgs/package.xml
+!handrelay_msgs/msg/
+!handrelay_msgs/msg/*.msg

@@ -7,34 +7,60 @@
   정지 요청    손 제어가 명령을 끊은 시각 (events.csv)
   실제 정지    모든 관절의 속도가 STOP_SPEED 아래로 내려가 STILL_TIME 동안 그대로인 첫 시각 (states.csv)
   대기 중 이동  멈춘 뒤 다음 재개까지 집게가 벗어난 가장 먼 거리. 대기 중에 "처음 자세로" 를 누르면 그 이동도 들어간다
-시각은 모두 첫 재개부터 흐른 시간(초)이다. 그래서 원래 기록과 다시 튼 기록을 바로 비교할 수 있다.
+재개부터 기록했으면 첫 재개가 0초다. 조종 중 기록을 시작했으면 CSV 의 t 를 그대로 쓴다.
 """
 import csv
+import io
 import math
 import sys
+from bisect import bisect_left
 from pathlib import Path
 
+ARM_VELOCITIES = tuple(f"panda_joint{i}_vel" for i in range(1, 8))
 STOP_SPEED = 0.01  # 관절 속도가 이보다 작으면 멈춘 것으로 본다 (rad/s)
 STILL_TIME = 0.5  # 이만큼 이어져야 멈춘 것이다. 방향을 바꾸느라 잠깐 느려진 순간을 거른다 (초)
+MAX_SAMPLE_GAP = 0.05  # 100 Hz 에서 5주기보다 긴 관측 공백은 정지 시간에 넣지 않는다
+EPSILON = 1e-9  # CSV 의 마이크로초 단위보다 작은 부동소수점 오차만 허용한다
 
 
 def load(path):
-    with open(path, newline="") as f:
-        return list(csv.DictReader(f))
+    # pathlib.Path 와 zipfile.Path 모두 지원한다.
+    return list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
 
 
-def control_events(folder):
-    return [e for e in load(folder / "events.csv") if e["type"] in ("resume", "stop")]
+def arm_is_still(state):
+    try:
+        return all(abs(float(state[j])) < STOP_SPEED for j in ARM_VELOCITIES)
+    except (KeyError, TypeError, ValueError):
+        # 누락되거나 읽지 못한 속도 값으로는 정지를 증명할 수 없다.
+        return False
 
 
-def find_stops(folder):
-    """정지마다 {reason, last_input, requested, stopped, position, drift}. 시각은 CSV 의 t 와 같다."""
-    events = control_events(folder)
-    states = load(folder / "states.csv")
-    joints = [name for name in states[0] if name.startswith("panda_joint") and name.endswith("_vel")]
+def first_still(times, still, begin, end):
+    """[begin, end) 안에서 연속 관측으로 확인한 첫 정지 구간의 시작 인덱스."""
+    start = None
+    for k in range(begin, end):
+        if not still[k]:
+            start = None
+            continue
+        if start is None or times[k] - times[k - 1] > MAX_SAMPLE_GAP + EPSILON:
+            start = k
+        if times[k] - times[start] >= STILL_TIME - EPSILON:
+            return start
+    return None
+
+
+def detect_stops(events, states):
+    """정지마다 마지막 입력, 요청, 정지 시각과 대기 중 이동을 구한다. 시각은 CSV 의 t 다."""
+    events = [e for e in events if e["type"] in ("resume", "stop")]
     times = [float(s["t"]) for s in states]
-    speeds = [max(abs(float(s[name])) for name in joints) for s in states]
-    positions = [tuple(float(s[axis]) for axis in "xyz") for s in states]
+    # 시계가 되감기거나 시각이 손상된 기록에서는 시간 구간을 확정할 수 없다.
+    if any(not math.isfinite(t) or (i and t <= times[i - 1]) for i, t in enumerate(times)):
+        times = []
+    still = [arm_is_still(state) for state in states] if times else []
+
+    def position(k):
+        return tuple(float(states[k][axis]) for axis in "xyz")
 
     stops = []
     for i, event in enumerate(events):
@@ -42,41 +68,48 @@ def find_stops(folder):
             continue
         requested = float(event["t"])
         until = float(events[i + 1]["t"]) if i + 1 < len(events) else math.inf
-        waiting = [k for k, t in enumerate(times) if requested <= t < until]
-        moving = [k for k in waiting if speeds[k] >= STOP_SPEED]
-        first = next((k for k in waiting if not any(0 <= times[m] - times[k] < STILL_TIME for m in moving)), None)
-        still = [k for k in waiting if first is not None and k >= first]
+        last_input = float(event["last_input_t"])
         stop = {
             "reason": event["reason"],
-            "last_input": float(event["last_input_t"]),
+            "last_input": last_input,
             "requested": requested,
-            "stopped": None,  # 멈추기 전에 기록이 끝났거나 재개됐다
+            "stopped": None,
             "position": None,
             "drift": None,
         }
-        if still:
-            stop["stopped"] = times[still[0]]
-            stop["position"] = positions[still[0]]
-            stop["drift"] = max(math.dist(positions[still[0]], positions[k]) for k in still)  # 대기 중에 움직인 거리 (m)
         stops.append(stop)
+        if not math.isfinite(last_input) or not last_input <= requested < until:
+            continue
+        begin, end = bisect_left(times, requested), bisect_left(times, until)
+        first = first_still(times, still, begin, end)
+        if first is not None:
+            stop["stopped"] = times[first]
+            stop["position"] = position(first)
+            stop["drift"] = max(math.dist(stop["position"], position(k)) for k in range(first, end))
     return stops
 
 
+def find_stops(folder):
+    return detect_stops(load(folder / "events.csv"), load(folder / "states.csv"))
+
+
 def measure(folder):
-    """find_stops 의 시각을 첫 재개부터 흐른 시간으로 바꾼 것. 재개로 시작하지 않는 기록이면 None."""
+    """표시용 정지 목록과 첫 재개 기준인지 여부. 이미 조종 중이던 기록도 정지 시간은 잴 수 있다."""
     folder = Path(folder)
     if not (folder / "events.csv").exists():
-        return None
-    events = control_events(folder)
-    if not events or events[0]["type"] != "resume":
-        return None
+        return [], False
+    events = load(folder / "events.csv")
+    if not events:
+        return [], False
+    stops = detect_stops(events, load(folder / "states.csv"))
+    if events[0]["type"] != "resume":
+        return stops, False
     start = float(events[0]["t"])
-    stops = find_stops(folder)
     for stop in stops:
         for key in ("last_input", "requested", "stopped"):
             if stop[key] is not None:
                 stop[key] -= start
-    return stops
+    return stops, True
 
 
 def main():
@@ -84,10 +117,11 @@ def main():
         sys.exit("사용법: measure_stop.py <기록 폴더> [<기록 폴더> ...]")
     for folder in sys.argv[1:]:
         print(folder)
-        stops = measure(folder)
-        if stops is None:
-            print("  잴 수 없음: 재개(Space)부터 들어 있는 기록이 아니다")
+        stops, from_resume = measure(folder)
+        if not stops:
+            print("  정지 이벤트 없음")
             continue
+        print("  첫 재개 기준" if from_resume else "  기록 기준 (첫 재개 누락, 재시험 불가)")
         for n, s in enumerate(stops, 1):
             line = f"  {n}. {s['reason']:<12} 마지막 입력 {s['last_input']:6.2f}  정지 요청 {s['requested']:6.2f}"
             if s["stopped"] is None:

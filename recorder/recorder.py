@@ -7,6 +7,7 @@
 (ros2 bag record 는 토픽마다 듣기 시작하는 때가 달라서, 기록의 앞부분이 최대 2.6초 비는 것을 확인했다.)
 만든 기록은 ros2 bag info 와 ros2 bag play 로 쓸 수 있다. CSV 는 export.py 로 뽑는다.
 """
+import signal
 import sys
 from functools import partial
 
@@ -15,9 +16,9 @@ import rosbag2_py
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from handrelay_msgs.msg import ControlEvent, HandInput
 from moveit_msgs.msg import ServoStatus
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.signals import SignalHandlerOptions
 from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import JointState
 from tf2_msgs.msg import TFMessage
@@ -83,15 +84,27 @@ def main():
     args = remove_ros_args(sys.argv)[1:]
     if len(args) != 1:
         sys.exit("사용법: recorder.py <기록 폴더>")
-    rclpy.init()
+    # raw 메시지를 복사하는 도중 신호가 오면 현재 콜백까지 마친 뒤 MCAP을 닫는다.
+    stopping = False
+
+    def request_stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
     recorder = Recorder(args[0])
+    executor = rclpy.get_global_executor()
+    executor.add_node(recorder)
     try:
-        rclpy.spin(recorder)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
+        while not stopping and rclpy.ok():
+            executor.spin_once(timeout_sec=0.1)
     finally:
         if recorder.writer:
             recorder.writer.close()
+        recorder.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

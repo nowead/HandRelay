@@ -1,3 +1,7 @@
+# 개인용 검토 페이지와 재생용 압축 해제본
+/.preview/
+/examples/replay/
+
 # ROS 빌드 산출물
 build/
 install/

@@ -3,71 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HandRelay 콘솔</title>
-<style>
-  :root { color-scheme: light dark; --bg:#f6f5f1; --panel:#fff; --ink:#1d2126; --sub:#5b6470; --line:#dcd9d0; --accent:#0f6b8c; --ok:#2c7a4b; --wait:#a35a00; --bad:#b3261e; --bad-soft:#fbe9e7; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --panel:#1f2227; --ink:#e6e8eb; --sub:#a0a8b3; --line:#343941; --accent:#5cc0e0; --ok:#6fcf97; --wait:#f0b561; --bad:#ff8a80; --bad-soft:#3b1d1a; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Pretendard", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; word-break: keep-all; }
-  main { max-width: 1000px; margin: 0 auto; padding: 0 20px 48px; }
-  header { position: sticky; top: 0; background: var(--bg); display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); z-index: 1; }
-  header h1 { font-size: 18px; margin: 0; } header .sp { flex: 1; }
-  h2 { font-size: 14px; color: var(--sub); margin: 0 0 8px; } h2:not(:first-child) { margin-top: 22px; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; overflow-x: auto; }
-  .row { display: flex; align-items: center; gap: 9px; min-height: 42px; flex-wrap: wrap; }
-  .row small { flex: 1; text-align: right; color: var(--sub); font-size: 13px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; }
-  .dot.on { background: var(--ok); } .dot.wait { background: var(--wait); } .dot.bad { background: var(--bad); }
-  button, input, select { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; background: var(--panel); color: var(--ink); }
-  button { cursor: pointer; white-space: nowrap; } button:hover:enabled { border-color: var(--accent); }
-  button.main { background: var(--accent); border-color: var(--accent); color: var(--panel); }
-  button.stop { border-color: var(--bad); color: var(--bad); font-weight: 700; }
-  button:disabled, input:disabled, select:disabled { opacity: .45; cursor: default; }
-  input { background: var(--bg); min-width: 0; } #recName { flex: 1; } input[type=number] { width: 70px; padding-right: 4px; }
-  .hint { font-size: 13px; color: var(--sub); margin: 4px 0 0; min-height: 20px; }
-  .hint.locked { color: var(--wait); border: 1px solid var(--wait); border-radius: 7px; padding: 7px 11px; font-size: 14px; font-weight: 700; }
-  .num { display: flex; gap: 10px; align-items: baseline; font-variant-numeric: tabular-nums; color: var(--sub); }
-  .num b { font-size: 20px; color: var(--ink); min-width: 74px; text-align: right; }
-  #busy { color: var(--wait); font-size: 14px; } #rec { color: var(--bad); font-size: 14px; }
-  #alert { background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; margin-top: 16px; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; } .tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
-  pre { background: #14161a; color: #d6dae0; border-radius: 8px; padding: 12px 14px; margin: 0; height: 230px; overflow: auto; font: 12.5px/1.6 "D2Coding", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; } th { color: var(--sub); font-size: 13px; }
-  td { white-space: pre-line; vertical-align: top; }
-  [hidden] { display: none !important; }
-</style>
+<title>HandRelay · 로봇 제어 콘솔</title>
+<link rel="stylesheet" href="/console.css">
+<script src="/console.js" defer></script>
 </head>
 <body>
-<main>
-  <header>
-    <h1>HandRelay</h1><span id="rec"></span><span id="busy"></span><span class="sp"></span>
-    <button class="stop" data-post="/api/stop">팔 멈추기</button>
-  </header>
+<header class="top"><div class="wrap">
+  <h1><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 34h20M10 33l5-15m1 15 4-14m-1-8 8-5 6 8-6 7-5-3M27 21l1 6 6 2 3-4"/><circle cx="17" cy="15" r="5"/><path d="M25 28l-3 3"/></svg>HandRelay</h1>
+  <span class="connection" id="link" role="status">연결 중</span>
+  <span id="rec"></span><span id="busy"></span>
+  <button class="stop" data-post="/api/stop">팔 멈추기</button>
+</div></header>
+<main class="wrap">
   <div id="alert" role="alert" hidden></div>
-
   <div class="grid">
-    <section class="card">
-      <h2>프로그램</h2>
-      <div class="row"><i class="dot" id="simDot"></i>시뮬레이터<small id="simText"></small>
+    <section class="card station">
+      <div class="heading"><h2>작업대</h2><small><i class="dot" id="servoDot"></i><span id="servoText">상태 확인 중</span></small></div>
+      <figure>
+        <svg id="workspace" viewBox="0 0 480 226" role="img" aria-label="위에서 본 작업대. 로봇 기준 X는 위쪽, Y는 왼쪽">
+          <defs><pattern id="grid" x="16" y="11" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#2e465c" stroke-width="1.3"/></pattern></defs>
+          <rect width="480" height="226" fill="url(#grid)"/>
+          <path d="M240 0V226 M0 95H480" stroke="#52687d" stroke-dasharray="4 5"/>
+          <path d="M44 176v30H14m25-25 5-5 5 5m-30 20-5 5 5 5" fill="none" stroke="#b7c8d9"/>
+          <text x="39" y="169">X</text><text x="12" y="196">Y</text><text x="365" y="210">1칸 = 0.1 m</text>
+          <rect id="goal" visibility="hidden" rx="2" fill="#42ddb929" stroke="#4de9be" stroke-dasharray="4 3"/>
+          <polyline id="trail" stroke="#77caff" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <rect id="block" width="14" height="14" x="-7" y="-7" rx="2" fill="#ffb257" stroke="#ffdf97" visibility="hidden"/>
+          <g id="grip" visibility="hidden" stroke="#88d3ff" stroke-width="2.5" fill="none"><circle r="11"/><path d="M0 -16V-6M0 6V16M-16 0H-6M6 0H16"/></g>
+          <text id="plotHint" text-anchor="middle" x="240" y="151">위치 수신 대기</text>
+        </svg>
+        <figcaption><span>집게</span><span>블록</span><span>목표 구역</span><span>위에서 본 위치</span></figcaption>
+      </figure>
+      <div class="num"><span>X <b id="gx">–</b></span><span>Y <b id="gy">–</b></span><span>Z <b id="gz">–</b></span><small>집게 위치 (m)</small></div>
+      <div class="row">로봇팔<small id="fingers"></small><button data-post="/api/home" class="idle ready">처음 자세로</button><button data-post="/api/gripper/open" class="idle ready">집게 열기</button><button data-post="/api/gripper/close" class="idle ready">닫기</button></div>
+      <div class="row"><i class="dot" id="blockDot"></i>블록<small id="blockText"></small><button data-post="/api/block/reset" class="idle ready">처음 자리로</button></div>
+    </section>
+    <div class="stack">
+      <section class="card">
+        <h2>연결과 제어</h2>
+        <div class="row"><i class="dot" id="simDot"></i>시뮬레이터<small id="simText"></small>
         <button data-post="/api/sim/restart" class="idle" id="simOn">다시 켜기</button><button data-post="/api/sim/stop" class="idle" id="simOff">끄기</button></div>
       <div class="row"><i class="dot" id="handDot"></i>손 제어<small id="handText"></small>
         <button data-post="/api/hand/start" class="idle" id="handOn">켜기</button><button data-post="/api/hand/stop" class="idle" id="handOff">끄기</button></div>
       <div class="row"><i class="dot" id="camDot"></i>웹캠<small id="camText"></small><button id="cam">켜기</button></div>
-      <h2>로봇과 블록</h2>
-      <div class="num">집게 x <b id="gx">–</b> y <b id="gy">–</b> z <b id="gz">–</b> m</div>
-      <div class="row"><i class="dot" id="servoDot"></i><span id="servoText"></span><small></small><button data-post="/api/home" class="idle ready">처음 자세로</button></div>
-      <div class="row">집게<small id="fingers"></small><button data-post="/api/gripper/open" class="idle ready">열기</button><button data-post="/api/gripper/close" class="idle ready">닫기</button></div>
-      <div class="row"><i class="dot" id="blockDot"></i>블록<small id="blockText"></small><button data-post="/api/block/reset" class="idle ready">처음 자리로</button></div>
-    </section>
-
-    <section class="card">
-      <h2>기록</h2>
-      <form class="row" id="recForm"><input id="recName" aria-label="기록 이름" placeholder="이름 (비우면 지금 시각)"><button id="recBtn" class="main">기록 시작</button></form>
-      <h2>한 축 실험</h2>
-      <form class="row" id="expForm">
+      </section>
+      <section class="card">
+        <h2>실험 기록</h2>
+        <form class="row" id="recForm"><input id="recName" aria-label="기록 이름" placeholder="이름 (비우면 지금 시각)"><button id="recBtn" class="main">기록 시작</button></form>
+        <div class="heading"><h2>자동 운반</h2><button data-post="/api/pick" id="pickBtn">집고 놓기 실행</button></div>
+        <p class="hint" id="pickHint"></p>
+        <h2>한 축 실험</h2>
+        <form class="row" id="expForm">
         <select id="axis" aria-label="축"><option>x</option><option selected>y</option><option>z</option></select>
         <select id="frame" aria-label="기준 좌표계"><option value="panda_link0">바닥 기준</option><option value="panda_link8">손끝 기준</option></select>
         <label><input id="speed" type="number" step="0.01" min="-0.5" max="0.5" value="0.05" required aria-label="속도"> m/s</label>
@@ -75,131 +61,35 @@
         <button id="expBtn">실험 실행</button>
       </form>
       <p class="hint" id="expHint"></p>
-      <h2>집고 놓기</h2>
-      <div class="row"><button data-post="/api/pick" id="pickBtn">집고 놓기 실행</button></div>
-      <p class="hint" id="pickHint"></p>
-    </section>
+      </section>
+    </div>
   </div>
-
+  <section class="card" id="comparison" aria-live="polite" hidden>
+    <header>
+      <h2>최근 재시험 비교</h2>
+      <span class="status" id="inputStatus"></span>
+      <span class="status" id="eventStatus"></span>
+    </header>
+    <p id="eventDetail" hidden></p>
+    <div class="scroll"><table>
+      <thead><tr><th>구분</th><th>기록</th><th>손 입력</th><th>이벤트</th><th>집게 열림</th><th>확인한 정지</th><th>공통 정지 중앙값</th></tr></thead>
+      <tbody id="comparisonRows"></tbody>
+    </table></div>
+    <p class="hint" id="comparisonHint"></p>
+  </section>
   <section class="card">
-    <h2>로그</h2>
+    <div class="heading"><h2>기록 목록 <span id="count"></span></h2>
+      <input type="search" id="filter" aria-label="기록 이름 검색" placeholder="기록 이름 검색">
+    </div>
+    <p class="hint" id="recordHint">정지 시간은 마지막 유효 입력부터 실제 정지까지 측정합니다.</p>
+    <div class="scroll"><table><thead><tr><th>기록 이름</th><th>저장 시각</th><th>길이</th><th>명령</th><th>정지 시점 · 소요 시간</th><th>집게 변화 XYZ (m)</th><th>재시험</th></tr></thead><tbody id="records"></tbody></table></div>
+    <p id="empty">기록 목록을 불러오는 중입니다.</p>
+  </section>
+  <details class="card" id="logs">
+    <summary>프로그램 로그</summary>
     <div class="tabs"><button data-log="sim">시뮬레이터</button><button data-log="bridge">손 입력</button><button data-log="hand">손 제어</button><button data-log="record">기록</button><button data-log="player">다시 틀기</button><button data-log="axis">한 축 이동</button><button data-log="pick">집고 놓기</button></div>
     <pre id="log" tabindex="0"></pre>
-  </section>
-
-  <section class="card" style="margin-top:16px">
-    <h2>기록 목록 (records/)</h2>
-    <table><thead><tr><th>이름</th><th>시각</th><th>길이</th><th>명령</th><th>정지 (마지막 입력 → 실제 정지)</th><th>집게 변화 x, y, z (m)</th><th></th></tr></thead><tbody id="records"></tbody></table>
-  </section>
+  </details>
 </main>
-<script>
-const $ = id => document.getElementById(id);
-let state = null, refused = null, logName = "sim", recordsKey = "";
-
-async function post(path, body) {
-  refused = null;
-  try {
-    const r = await fetch(path, { method: "POST", body: JSON.stringify(body || {}) });
-    if (!r.ok) refused = (await r.json()).error;
-  } catch (e) { refused = "콘솔 서버에 닿지 않습니다."; }
-  if (state) draw(state);
-}
-const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
-const dot = (id, kind) => { $(id).className = "dot " + kind; };
-const signed = v => { const t = Math.abs(v).toFixed(3); return (t === "0.000" ? "" : v < 0 ? "−" : "+") + t; };
-const ago = since => { const s = Math.max(0, Math.floor(Date.now() / 1000 - since)); return s < 60 ? s + "초" : Math.floor(s / 60) + "분 " + s % 60 + "초"; };
-
-const stopText = p => ({ hand_lost: "손 놓침", hand_jumped: "손 튐" }[p.reason]) + " " + p.requested.toFixed(2) + "초 · " + (p.stopped === null ? "정지 확인 못 함" : (p.stopped - p.last_input).toFixed(2) + "초 걸림");
-
-function draw(s) {
-  state = s;
-  const { sim, hand, record } = s.programs, cam = s.camera, ready = sim.status === "on", idle = !s.task;
-  dot("simDot", { on: "on", starting: "wait", failed: "bad" }[sim.status] || "");
-  text("simText", { on: () => ago(sim.since), starting: () => "켜지는 중", failed: () => "멈춤 (코드 " + sim.code + ")" }[sim.status]?.() || "꺼짐");
-
-  text("simOn", sim.status === "off" ? "켜기" : "다시 켜기"); $("simOff").hidden = sim.status === "off";
-
-  const active = s.hand_event === "resume", waiting = { "stop hand_lost": "손을 놓쳐 멈춤", "stop hand_jumped": "손 위치가 튀어 멈춤" }[s.hand_event] || "대기";
-  dot("handDot", { on: active ? "on" : "wait", failed: "bad" }[hand.status] || "");
-  text("handText", s.hand_changed ? "코드가 바뀜. 하던 일이 끝나면 다시 켬" : hand.status === "on" ? active ? "조종 중" : waiting + ". 영상 창에서 Space" : hand.status === "failed" ? "멈춤 (코드 " + hand.code + ")" : "꺼짐");
-  $("handOn").hidden = hand.status === "on"; $("handOff").hidden = !s.hand_wanted;
-  $("handOn").textContent = hand.status === "failed" ? "다시 켜기" : "켜기";
-
-  dot("camDot", !cam.alive ? "" : cam.open ? "on" : cam.wanted ? "wait" : cam.error ? "bad" : "");
-  text("camText", !cam.alive ? "손 추적기가 꺼져 있음. up.sh 를 다시 실행하세요" : cam.open ? (cam.hand ? "손 보임" : "손 안 보임") + " · " + Math.round(cam.fps) + " fps" : cam.wanted ? "여는 중" : cam.error || "꺼짐");
-  $("cam").textContent = cam.wanted ? "끄기" : "켜기"; $("cam").disabled = !cam.alive && !cam.wanted;
-
-  ["gx", "gy", "gz"].forEach((id, i) => text(id, s.gripper ? signed(s.gripper[i]) : "–"));
-  dot("servoDot", !ready ? "" : s.servo && s.servo.code !== 0 ? "wait" : "on");
-  text("servoText", !ready ? "Servo 준비 전" : s.servo && s.servo.code !== 0 ? "Servo: " + s.servo.message : "Servo 정상");
-
-  text("fingers", s.fingers === null ? "" : "손가락 사이 " + (s.fingers * 100).toFixed(1) + " cm");
-  dot("blockDot", s.in_goal ? "on" : "");
-  text("blockText", s.block ? (s.in_goal ? "목표 구역 안 · " : "") + s.block.map(signed).join(", ") + " m" : "");
-  $("pickBtn").disabled = !ready || !idle || s.hand_wanted;
-  text("pickHint", ready && s.hand_wanted ? "잠김: 손 제어가 켜져 있습니다. 손 제어를 끄세요." : "블록을 처음 자리로 돌린 뒤, 정해진 순서로 집어 목표 구역에 놓습니다.");
-  $("pickHint").classList.toggle("locked", ready && s.hand_wanted);
-
-  text("rec", !s.recording ? "" : record.status === "starting" ? "○ 기록 준비 중 " + s.recording : "● 기록 중 " + s.recording + " · " + ago(record.since));
-  text("busy", s.task ? "진행 중: " + s.task : "");
-  text("recBtn", s.recording ? "기록 끝" : "기록 시작");
-  $("recName").disabled = !!s.recording; $("recBtn").disabled = !idle || !(ready || s.recording);
-
-  const why = sim.status === "off" ? "잠김: 시뮬레이터를 켜면 쓸 수 있습니다." : !ready ? "잠김: 시뮬레이터가 준비되면 쓸 수 있습니다." : s.hand_wanted ? "잠김: 손 제어가 켜져 있습니다. 손 제어를 끄세요." : s.recording && idle ? "잠김: 기록하는 중입니다. 위의 '기록 끝'을 누르세요." : "";
-  text("expHint", why || "처음 자세 → 기록 시작 → 이동 → 기록 끝을 한 번에 합니다. 속도의 부호가 방향입니다.");
-  $("expHint").classList.toggle("locked", !!why);
-  $("expBtn").disabled = !!why || !idle;
-  document.querySelectorAll(".idle").forEach(b => b.disabled = !idle || (b.classList.contains("ready") && !ready));
-
-  const dead = [["시뮬레이터", sim], ["손 입력", s.programs.bridge], ["손 제어", hand], ["기록", record]].filter(p => p[1].status === "failed").map(p => p[0]);
-  const message = refused || s.error || (dead.length ? dead.join(", ") + " 프로그램이 멈췄습니다. 아래 로그를 확인하세요." + (hand.status === "failed" ? " hand_teleop.py 를 고쳐 저장하면 다시 켭니다." : "") : "");
-  text("alert", message); $("alert").hidden = !message;
-
-  const key = JSON.stringify(s.records);
-  if (key !== recordsKey) {
-    recordsKey = key;
-    $("records").replaceChildren(...s.records.map(r => {
-      const tr = document.createElement("tr");
-      [r.name, new Date(r.time * 1000).toLocaleString("ko", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }), r.seconds.toFixed(1) + "초", r.commands + "개", (r.stops || []).map(stopText).join("\n"), r.change ? r.change.map(signed).join(", ") : "없음"]
-        .forEach(v => tr.insertCell().textContent = v);
-      const last = tr.insertCell();
-      if (r.stops && r.stops.length) {
-        const b = document.createElement("button");
-        b.textContent = "재시험"; b.className = "idle ready"; b.onclick = () => post("/api/replay", { name: r.name });
-        last.append(b);
-      }
-      return tr;
-    }));
-  }
-}
-
-async function readLog() {
-  document.querySelectorAll("[data-log]").forEach(b => b.setAttribute("aria-pressed", b.dataset.log === logName));
-  try {
-    const raw = await (await fetch("/api/log?name=" + logName)).text(), el = $("log");
-    const shown = raw.replace(/\b(1\d{9})\.\d{6,9}\b/g, (_, t) => new Date(t * 1000).toLocaleTimeString("en-GB")) || "(아직 없음)";
-    if (el.textContent !== shown) { const end = el.scrollTop + el.clientHeight > el.scrollHeight - 30; el.textContent = shown; if (end) el.scrollTop = el.scrollHeight; }
-  } catch (e) {}
-}
-
-document.addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.post) post(b.dataset.post);
-  if (b.dataset.log) { logName = b.dataset.log; $("log").textContent = ""; readLog(); }
-});
-$("cam").onclick = () => post(state.camera.wanted ? "/api/camera/stop" : "/api/camera/start");
-$("recForm").onsubmit = e => {
-  e.preventDefault();
-  if (state.recording) return post("/api/record/stop");
-  const d = new Date(), p = n => String(n).padStart(2, "0");
-  post("/api/record/start", { name: $("recName").value.trim() || `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}` });
-};
-$("expForm").onsubmit = e => { e.preventDefault(); post("/api/experiment", { axis: $("axis").value, frame: $("frame").value, speed: +$("speed").value, seconds: +$("seconds").value }); };
-
-const events = new EventSource("/api/events");
-events.onmessage = e => draw(JSON.parse(e.data));
-events.onerror = () => { $("alert").textContent = "콘솔 서버와 연결이 끊겼습니다. up.sh 로 다시 켜면 이어집니다."; $("alert").hidden = false; };
-setInterval(readLog, 1000); readLog();
-</script>
 </body>
 </html>
